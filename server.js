@@ -24,6 +24,15 @@ const AUTH_URL = process.env.GOOGLE_AUTH_URL || 'https://accounts.google.com/o/o
 const REVOKE_URL = process.env.GOOGLE_REVOKE_URL || 'https://oauth2.googleapis.com/revoke';
 const GMAIL_API = process.env.GMAIL_API_BASE || 'https://gmail.googleapis.com';
 const SLACK_BASE = process.env.SLACK_RELAY_BASE || ''; // test hook: rewrites hooks.slack.com for local mocks
+// The public callback URL registered in Google Cloud. Behind the platform proxy
+// the Host header can be an internal name, so never build it from Host alone.
+const PUBLIC_URL = (process.env.PUBLIC_URL || 'https://inbox-triage-summary.apps.argus.hermessi.com').replace(/\/$/, '');
+function redirectUri(req) {
+  if (process.env.OAUTH_REDIRECT) return process.env.OAUTH_REDIRECT;
+  const host = req.headers['x-forwarded-host'] || req.headers.host || '';
+  if (/^localhost(:\d+)?$|^127\.0\.0\.1(:\d+)?$/.test(host)) return 'http://' + host + '/oauth2callback';
+  return PUBLIC_URL + '/oauth2callback';
+}
 const app = express();
 const PORT = process.env.PORT || 8080;
 
@@ -419,7 +428,7 @@ app.post('/api/gmail/auth-url', (req, res) => {
   const state = crypto.randomBytes(16).toString('hex');
   save({ oauth_state: state, oauth_verifier: verifier, oauth_client_id: clientId, oauth_client_secret: clientSecret });
   const challenge = b64url(crypto.createHash('sha256').update(verifier).digest());
-  const redirect = process.env.OAUTH_REDIRECT || (req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http') + '://' + req.headers.host + '/oauth2callback';
+  const redirect = redirectUri(req);
   console.log('[oauth] auth-url clientId=' + clientId + ' secretSet=' + (clientSecret ? 'yes' : 'no') + ' redirect=' + redirect);
   const params = new URLSearchParams({
     client_id: clientId,
@@ -440,7 +449,7 @@ app.get('/oauth2callback', async (req, res) => {
   const row = getRow();
   if (error) { console.log('[oauth] google error param: ' + error + ' desc=' + (req.query.error_description || '')); return res.redirect('/settings.html?err=' + encodeURIComponent(error + (req.query.error_description ? ': ' + req.query.error_description : ''))); }
   if (!code || !state || state !== row.oauth_state) { console.log('[oauth] state mismatch (got state=' + (state || '') + ')' + (state && state !== row.oauth_state ? ' — possible double-click or stale page' : '')); return res.redirect('/settings.html?err=' + encodeURIComponent('OAuth state mismatch — try connecting again.')); }
-  const redirect = process.env.OAUTH_REDIRECT || (req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http') + '://' + req.headers.host + '/oauth2callback';
+  const redirect = redirectUri(req);
   try {
     const r = await fetch(TOKEN_URL, {
       method: 'POST',
