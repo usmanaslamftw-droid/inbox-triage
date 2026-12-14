@@ -60,6 +60,7 @@
     <p class="desc">The app reads your inbox with a read-only Gmail connection. Connect once and it keeps working in the background.</p>
     <label class="field" for="client-id">Google OAuth Client ID (Web client)</label>
     <input id="client-id" type="text" placeholder="1234567890-xxxxxxxx.apps.googleusercontent.com" autocomplete="off" spellcheck="false">
+    <input id="client-secret" type="password" placeholder="Client secret (only if Google asks for it — usually not needed)" autocomplete="off" spellcheck="false" style="margin-top:8px">
     <div class="row" style="margin-top:12px">
       <button class="primary" id="connect-btn" type="button">Connect Gmail</button>
       <button class="ghost" id="disconnect-btn" type="button" style="display:none">Disconnect</button>
@@ -72,9 +73,10 @@
         <li>Open <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer">Google Cloud Console → APIs &amp; Services → Credentials</a>.</li>
         <li>Enable the Gmail API: <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com" target="_blank" rel="noreferrer">Library → Gmail API → Enable</a>.</li>
         <li><b>Create Credentials → OAuth client ID</b>, type <b>Web application</b>.</li>
-        <li><b>Authorized JavaScript origins</b>: add <code>https://inbox-triage-summary.apps.argus.hermessi.com</code> and <code>http://localhost:8080</code>.</li>
-        <li><b>Authorized redirect URIs</b>: add <code>https://inbox-triage-summary.apps.argus.hermessi.com/oauth2callback</code> and <code>http://localhost:8080/oauth2callback</code>.</li>
-        <li>Copy the <b>Client ID</b> (ends in <code>.apps.googleusercontent.com</code>) and paste it above. The secret is never needed.</li>
+        <li><b>Authorized JavaScript origins</b>: add <code id="js-origin"></code><span id="local-origin" style="display:none"></span>.</li>
+        <li><b>Authorized redirect URIs</b>: add <code id="redirect-uri"></code>.</li>
+        <li>Copy the <b>Client ID</b> (ends in <code>.apps.googleusercontent.com</code>) and paste it above. The secret is optional — only add it if Google rejects the connection with a <i>client_secret</i> error.</li>
+        <li>On the consent screen, add your Gmail address as a <b>test user</b>.</li>
       </ol>
     </details>
   </div>

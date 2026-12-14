@@ -25,7 +25,7 @@ async function refresh() {
     $('disconnect-btn').style.display = s.gmailConnected ? '' : 'none';
     $('gmail-meta').textContent = s.gmailConnected
       ? `Connected as ${s.gmailEmail || 'your Google account'}. The app can read your inbox automatically.`
-      : 'Not connected. Paste a Client ID and connect.';
+      : 'Not connected. Paste a Client ID and connect.' + (s.gmailSecretSet ? ' (client secret saved)' : '');
     pill($('gmail-pill'), s.gmailConnected, s.gmailConnected ? 'Connected' : 'Not connected');
     $('slack-url').value = s.slackConfigured ? s.slackMasked : '';
     $('slack-url').dataset.configured = s.slackConfigured ? '1' : '';
@@ -45,14 +45,18 @@ async function refresh() {
   }
 }
 
+$('js-origin').textContent = location.origin;
+$('redirect-uri').textContent = location.origin + '/oauth2callback';
+
 $('connect-btn').onclick = async () => {
   const clientId = $('client-id').value.trim();
   if (!/^\d+-[\w.-]+\.apps\.googleusercontent\.com$/.test(clientId)) {
     setStatus('That does not look like a Google OAuth Client ID (should end with .apps.googleusercontent.com).', false);
     return;
   }
+  const clientSecret = $('client-secret').value.trim();
   try {
-    const r = await fetch('/api/gmail/auth-url', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ clientId }) });
+    const r = await fetch('/api/gmail/auth-url', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ clientId, clientSecret }) });
     const d = await r.json();
     if (!r.ok || !d.url) { setStatus(d.error || 'Could not start Google sign-in.', false); return; }
     window.location.href = d.url;

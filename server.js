@@ -47,7 +47,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS settings (
   last_success_date TEXT DEFAULT '',
   oauth_state TEXT DEFAULT '',
   oauth_verifier TEXT DEFAULT '',
-  oauth_client_id TEXT DEFAULT ''
+  oauth_client_id TEXT DEFAULT '',
+  oauth_client_secret TEXT DEFAULT ''
 )`);
 db.exec(`CREATE TABLE IF NOT EXISTS contacts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -80,19 +81,19 @@ const getRow = () => db.prepare('SELECT * FROM settings WHERE id = 1').get() || 
 const save = (patch) => {
   const row = getRow();
   const next = { ...row, ...patch };
-  db.prepare(`INSERT INTO settings (id, client_id, refresh_token, access_token, access_expires_at, gmail_email, slack_webhook, daily_enabled, schedule_time, timezone, last_run_at, last_run_status, last_summary, last_run_emails, last_run_needs, last_success_date, oauth_state, oauth_verifier, oauth_client_id)
-    VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  db.prepare(`INSERT INTO settings (id, client_id, refresh_token, access_token, access_expires_at, gmail_email, slack_webhook, daily_enabled, schedule_time, timezone, last_run_at, last_run_status, last_summary, last_run_emails, last_run_needs, last_success_date, oauth_state, oauth_verifier, oauth_client_id, oauth_client_secret)
+    VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       client_id=excluded.client_id, refresh_token=excluded.refresh_token, access_token=excluded.access_token,
       access_expires_at=excluded.access_expires_at, gmail_email=excluded.gmail_email, slack_webhook=excluded.slack_webhook,
       daily_enabled=excluded.daily_enabled, schedule_time=excluded.schedule_time, timezone=excluded.timezone,
       last_run_at=excluded.last_run_at, last_run_status=excluded.last_run_status, last_summary=excluded.last_summary,
       last_run_emails=excluded.last_run_emails, last_run_needs=excluded.last_run_needs, last_success_date=excluded.last_success_date,
-      oauth_state=excluded.oauth_state, oauth_verifier=excluded.oauth_verifier, oauth_client_id=excluded.oauth_client_id`)
+      oauth_state=excluded.oauth_state, oauth_verifier=excluded.oauth_verifier, oauth_client_id=excluded.oauth_client_id, oauth_client_secret=excluded.oauth_client_secret`)
     .run(next.client_id || '', next.refresh_token || '', next.access_token || '', next.access_expires_at || 0,
       next.gmail_email || '', next.slack_webhook || '', next.daily_enabled ? 1 : 0, next.schedule_time || '08:00',
       next.timezone || 'Asia/Karachi', next.last_run_at || '', next.last_run_status || '', next.last_summary || '',
-      next.last_run_emails || 0, next.last_run_needs || 0, next.last_success_date || '', next.oauth_state || '', next.oauth_verifier || '', next.oauth_client_id || '');
+      next.last_run_emails || 0, next.last_run_needs || 0, next.last_success_date || '', next.oauth_state || '', next.oauth_verifier || '', next.oauth_client_id || '', next.oauth_client_secret || '');
   return getRow();
 };
 
@@ -151,7 +152,7 @@ async function gmailToken() {
   const r = await fetch(TOKEN_URL, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ refresh_token: row.refresh_token, client_id: row.client_id, grant_type: 'refresh_token' }),
+    body: new URLSearchParams({ refresh_token: row.refresh_token, client_id: row.client_id, ...(row.oauth_client_secret ? { client_secret: row.oauth_client_secret } : {}), grant_type: 'refresh_token' }),
   });
   const d = await r.json().catch(() => ({}));
   if (!r.ok || !d.access_token) throw new Error('Gmail refresh failed: ' + (d.error_description || d.error || r.status));
@@ -377,6 +378,7 @@ app.get('/api/settings', (_req, res) => {
   const scanning = scanState && scanState.running;
   res.json({
     gmailClientId: row.client_id || '',
+    gmailSecretSet: !!row.oauth_client_secret,
     gmailConnected: !!row.refresh_token,
     gmailEmail: row.gmail_email || '',
     slackConfigured: !!row.slack_webhook,
@@ -412,9 +414,10 @@ app.post('/api/settings', (req, res) => {
 app.post('/api/gmail/auth-url', (req, res) => {
   const clientId = (req.body && req.body.clientId || '').trim();
   if (!/^\d+-[\w.-]+\.apps\.googleusercontent\.com$/.test(clientId)) return res.status(400).json({ error: 'Invalid OAuth Client ID' });
+  const clientSecret = (req.body && req.body.clientSecret || '').trim();
   const verifier = b64url(crypto.randomBytes(32));
   const state = crypto.randomBytes(16).toString('hex');
-  save({ oauth_state: state, oauth_verifier: verifier, oauth_client_id: clientId });
+  save({ oauth_state: state, oauth_verifier: verifier, oauth_client_id: clientId, oauth_client_secret: clientSecret });
   const challenge = b64url(crypto.createHash('sha256').update(verifier).digest());
   const redirect = process.env.OAUTH_REDIRECT || (req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http') + '://' + req.headers.host + '/oauth2callback';
   const params = new URLSearchParams({
@@ -441,7 +444,7 @@ app.get('/oauth2callback', async (req, res) => {
     const r = await fetch(TOKEN_URL, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ code, client_id: row.oauth_client_id, redirect_uri: redirect, grant_type: 'authorization_code', code_verifier: row.oauth_verifier }),
+      body: new URLSearchParams({ code, client_id: row.oauth_client_id, redirect_uri: redirect, grant_type: 'authorization_code', code_verifier: row.oauth_verifier, ...(row.oauth_client_secret ? { client_secret: row.oauth_client_secret } : {}) }),
     });
     const d = await r.json().catch(() => ({}));
     if (!r.ok || !d.access_token) throw new Error(d.error_description || d.error || 'exchange failed');
