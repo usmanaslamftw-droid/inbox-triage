@@ -18,6 +18,7 @@ function pickDataDir() {
   return os.tmpdir();
 }
 const DATA_DIR = pickDataDir();
+console.log('[data] env DATA_DIR=' + JSON.stringify(process.env.DATA_DIR) + ' HOME=' + JSON.stringify(process.env.HOME) + ' PWD=' + JSON.stringify(process.env.PWD));
 console.log('[data] using ' + DATA_DIR);
 const TOKEN_URL = process.env.GOOGLE_TOKEN_URL || 'https://oauth2.googleapis.com/token';
 const AUTH_URL = process.env.GOOGLE_AUTH_URL || 'https://accounts.google.com/o/oauth2/v2/auth';
