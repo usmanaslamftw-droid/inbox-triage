@@ -11,14 +11,13 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // $DATA_DIR is the durable writable location on the platform; fall back to a
 // writable local folder, then to a temp folder if the app root is read-only.
 function pickDataDir() {
-  const candidates = [process.env.DATA_DIR, path.join(__dirname, 'data'), path.join(os.tmpdir(), 'inbox-triage-data')].filter(Boolean);
+  const candidates = [process.env.DATA_DIR, '/data', '/root/inbox-triage-data', path.join(__dirname, 'data'), path.join(os.tmpdir(), 'inbox-triage-data')].filter(Boolean);
   for (const dir of candidates) {
     try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, '.probe'), 'ok'); fs.rmSync(path.join(dir, '.probe')); return dir; } catch {}
   }
   return os.tmpdir();
 }
 const DATA_DIR = pickDataDir();
-console.log('[data] env DATA_DIR=' + JSON.stringify(process.env.DATA_DIR) + ' HOME=' + JSON.stringify(process.env.HOME) + ' PWD=' + JSON.stringify(process.env.PWD));
 console.log('[data] using ' + DATA_DIR);
 const TOKEN_URL = process.env.GOOGLE_TOKEN_URL || 'https://oauth2.googleapis.com/token';
 const AUTH_URL = process.env.GOOGLE_AUTH_URL || 'https://accounts.google.com/o/oauth2/v2/auth';
@@ -213,54 +212,6 @@ app.use(express.json({ limit: '256kb' }));
 app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
 
 app.get('/healthz', (_req, res) => res.send('ok'));
-
-// Temporary diagnostic: which dirs are writable, and did markers from a previous version survive.
-app.get('/api/probe', (_req, res) => {
-  const candidates = ['/data', '/var/lib/argus', '/var/lib/data', '/state', '/root/inbox-triage-data', '/home/inbox-triage-data', '/tmp/inbox-triage-data', '/app/data'];
-  const out = {};
-  for (const dir of candidates) {
-    const marker = path.join(dir, '.persist-probe');
-    try {
-      fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(marker, (process.env.PROBE_TAG || '1') + ':' + Date.now());
-      out[dir] = { writable: true, marker: fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8') : null };
-    } catch (e) { out[dir] = { writable: false, error: e.code }; }
-  }
-  res.json(out);
-});
-
-app.get('/api/settings', (_req, res) => {
-  const row = getRow();
-  res.json({
-    gmailClientId: row.client_id || '',
-    gmailConnected: !!row.refresh_token,
-    gmailEmail: row.gmail_email || '',
-    slackConfigured: !!row.slack_webhook,
-    slackMasked: row.slack_webhook ? row.slack_webhook.slice(0, 32) + '…' : '',
-    dailyEnabled: !!row.daily_enabled,
-    scheduleTime: row.schedule_time || '08:00',
-    timezone: row.timezone || 'Asia/Karachi',
-    lastRunAt: row.last_run_at || '',
-    lastRunStatus: row.last_run_status || '',
-    lastSummary: row.last_summary || '',
-    lastRunEmails: row.last_run_emails || 0,
-    lastRunNeeds: row.last_run_needs || 0,
-  });
-});
-
-app.post('/api/settings', (req, res) => {
-  const b = req.body || {};
-  const patch = {};
-  if (typeof b.slackWebhook === 'string') {
-    const u = b.slackWebhook.trim();
-    if (u && !/^https:\/\/hooks\.slack\.com\/(services|workflows|triggers)\//.test(u)) return res.status(400).json({ error: 'That does not look like a Slack incoming-webhook URL.' });
-    patch.slack_webhook = u;
-  }
-  if (typeof b.dailyEnabled === 'boolean') patch.daily_enabled = b.dailyEnabled;
-  if (typeof b.scheduleTime === 'string' && /^\d{1,2}:\d{2}$/.test(b.scheduleTime)) patch.schedule_time = b.scheduleTime.padStart(5, '0');
-  if (typeof b.timezone === 'string' && b.timezone) patch.timezone = b.timezone;
-  try { save(patch); res.json({ ok: true }); } catch (e) { res.status(500).json({ error: e.message }); }
-});
 
 app.post('/api/gmail/auth-url', (req, res) => {
   const clientId = (req.body && req.body.clientId || '').trim();
