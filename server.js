@@ -214,6 +214,21 @@ app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] })
 
 app.get('/healthz', (_req, res) => res.send('ok'));
 
+// Temporary diagnostic: which dirs are writable, and did markers from a previous version survive.
+app.get('/api/probe', (_req, res) => {
+  const candidates = ['/data', '/var/lib/argus', '/var/lib/data', '/state', '/root/inbox-triage-data', '/home/inbox-triage-data', '/tmp/inbox-triage-data', '/app/data'];
+  const out = {};
+  for (const dir of candidates) {
+    const marker = path.join(dir, '.persist-probe');
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(marker, 'v' + (process.env.PROBE_TAG || '1') + ':' + Date.now());
+      out[dir] = { writable: true, survivedFromPrevious: fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8') : null };
+    } catch (e) { out[dir] = { writable: false, error: e.code }; }
+  }
+  res.json(out);
+});
+
 app.get('/api/settings', (_req, res) => {
   const row = getRow();
   res.json({
