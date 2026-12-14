@@ -15,11 +15,15 @@ From one Gmail connection: a daily, filtered morning summary (what needs action,
 ## 4. Value
 - Morning inbox time becomes one summary; noise is filtered, nothing is deleted.
 - Relationships and conversation context are rebuilt automatically from email — no manual database.
+- People are identified by the name they sign with, so shared or test addresses still give separate contacts.
+- Each contact gets a short written summary of the likely relationship.
 - Free and deterministic: no AI model, no per-use cost.
 
 ## 5. Success metrics
 - Actionable emails appear in the morning summary with a next step.
 - Real people appear in Network with last contact, topics, recent chats, and crucial emails.
+- Different people signing from one address appear as separate contacts.
+- Every contact has a readable relationship summary.
 - Noise senders never become contacts.
 - Network updates on every run; deeper history available via scan.
 
@@ -43,3 +47,5 @@ From one Gmail connection: a daily, filtered morning summary (what needs action,
 | Slack webhook fails | Run records the error and retries until posted |
 | CRM misses an older contact | "Scan more of my inbox" pulls up to 1000 messages |
 | Duplicates from re-runs | Message ids are unique in storage |
+| No signature, or an unusual one | Falls back to the sender's display name |
+| Summary guesses the relationship wrong | Worded as "looks like"; based only on that person's emails |

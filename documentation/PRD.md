@@ -12,12 +12,12 @@ A Gmail-connected web app with two tabs: **Inbox** (daily morning summary, optio
 **Daily (automatic):**
 - Server fetches the newest 100 inbox messages.
 - Newest 25 → morning summary (action/reply/wait/fyi/noise, due dates, next steps) → Slack if configured.
-- All 100 → CRM ingest (contacts, topics, chats, crucial emails).
+- All 100 → CRM ingest (people by signed name, topics, chats, crucial emails, relationship summary).
 - "Run now" does the same on demand.
 
 **Network browsing:**
-- Tab shows contacts sorted by last contact; search by name or email.
-- Open a contact: meta (last contact, email count, crucial count), topic tags, recent chats, crucial emails with next steps.
+- Tab shows people sorted by last contact; search by name, email, company, title or summary text.
+- Open a person: relationship summary, title/company (from signature), meta (last contact, email count, crucial count), topic tags, recent chats, crucial emails with next steps.
 - "Scan more of my inbox" (≤1000 messages, background, progress shown, no duplicates).
 
 ## 3. Functional requirements
@@ -28,7 +28,10 @@ A Gmail-connected web app with two tabs: **Inbox** (daily morning summary, optio
 | F2 | Fetch inbox messages; build morning summary from newest 25 |
 | F3 | Post summary to Slack webhook on schedule or via "Run now" |
 | F4 | Classify every email (action/reply/wait/fyi/noise) with due date, urgency, next step |
-| F5 | CRM ingest: skip noise senders; create/update contact per email with name and email |
+| F5 | CRM ingest: skip noise senders; identify the person by the name signed at the bottom (sign-off line, "--" block, or bare last-line name), else the sender name |
+| F5a | Merge a first-name-only signature into a matching full name from the same address |
+| F5b | Extract job title and company from the signature when present |
+| F5c | Rule-based relationship summary: likely relationship type, frequency, what they usually want, latest thread, open item, time since last contact |
 | F6 | Store per-message: date, subject, snippet, category, next step, crucial flag (deduped by message id) |
 | F7 | Network list: last contact, email count, crucial count, topic tags, search |
 | F8 | Contact detail: recent chats and crucial emails for reference |
@@ -44,6 +47,8 @@ A Gmail-connected web app with two tabs: **Inbox** (daily morning summary, optio
 ## 5. Acceptance criteria
 - [ ] Connect → run → morning summary with needs/urgency counts
 - [ ] 6 real contacts built from a 10-message mock inbox; newsletter/invoice/social senders excluded
+- [ ] One address signed by different people gives separate contacts; "Hamza" merges into "Hamza Raza"
+- [ ] Every contact shows a relationship summary
 - [ ] Contact detail shows recent chats and crucial emails with next steps
 - [ ] Deep scan adds history without duplicates
 - [ ] Search narrows the network list
