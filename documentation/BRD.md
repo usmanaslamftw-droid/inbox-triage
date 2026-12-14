@@ -1,40 +1,45 @@
-# Business Requirements Document — Smart Inbox Triage
+# Business Requirements Document — Inbox Triage + NetworkRM
 
 ## 1. Problem
-Morning inboxes are overloaded: most emails need nothing, and the few that need action get buried among newsletters, alerts, and FYIs.
+Two related pains, one inbox:
+1. Morning mail is overwhelming — most emails need nothing, and the few that need action get buried.
+2. Professional contacts and past conversations are scattered across old emails — it is hard to remember who someone is, what was discussed, or when you last connected, and nobody wants to maintain another database.
 
 ## 2. Goal
-Each morning, show only the emails that need the user's action, with a suggested next step, and deliver that summary to Slack automatically.
+From one Gmail connection: a daily, filtered morning summary (what needs action, with the next step) **and** a relationship CRM (NetworkRM) that keeps track of the people you talk to — context, recent chats, crucial emails — updated automatically on every run.
 
 ## 3. Users
-- **Primary:** anyone whose inbox is "becoming impossible to manage in the mornings".
-- **Secondary:** the team channel that receives the daily summary.
+- **Primary:** anyone whose inbox is hard to manage in the mornings and wants to stay connected with their network.
+- **Secondary:** the Slack channel that receives the daily summary.
 
 ## 4. Value
-- Cuts morning inbox time from scrolling to reading one summary.
-- Reduces noise: newsletters, invoices, automated alerts are filtered out.
-- No per-email AI cost; deterministic and predictable.
+- Morning inbox time becomes one summary; noise is filtered, nothing is deleted.
+- Relationships and conversation context are rebuilt automatically from email — no manual database.
+- Free and deterministic: no AI model, no per-use cost.
 
 ## 5. Success metrics
-- Every actionable email appears in the morning summary.
-- The daily report posts to Slack automatically with zero clicks.
-- Non-actionable email is compressed or hidden, never deleted.
+- Actionable emails appear in the morning summary with a next step.
+- Real people appear in Network with last contact, topics, recent chats, and crucial emails.
+- Noise senders never become contacts.
+- Network updates on every run; deeper history available via scan.
 
 ## 6. Constraints
-- No AI model or API keys — rules-based triage, no per-use cost.
-- Email text is only sent to the two services the user connects: Gmail API and the Slack webhook.
-- Settings live in the app's own database; a human reviews anything before it matters.
+- No AI model or API keys beyond Google OAuth (read-only).
+- Gmail-only — no paste/upload flow.
+- Email text is only sent to the Gmail API and the user's own Slack webhook.
+- Settings and CRM data live in the app's own database.
 
 ## 7. Out of scope
-- Sending or replying to email.
+- Sending or replying to email; deleting or archiving.
 - Calendar/CRM integrations.
-- Deleting or archiving emails.
-- Per-email AI summarization.
+- Manual contact editing (read-mostly CRM; data is derived from email).
+- AI-powered relationship scoring.
 
 ## 8. Risks
 | Risk | Mitigation |
 |---|---|
-| Rules misclassify an email | Confidence tags + review step; category can be changed |
+| Rules misclassify an email | Confidence tags; summary lists only needs-action; noise never pollutes contacts |
 | Gmail token expires | Server-side refresh token, automatic refresh |
 | Slack webhook fails | Run records the error and retries until posted |
-| Credentials lost on redeploy | Stored in /data; reconnect is a one-click flow |
+| CRM misses an older contact | "Scan more of my inbox" pulls up to 1000 messages |
+| Duplicates from re-runs | Message ids are unique in storage |

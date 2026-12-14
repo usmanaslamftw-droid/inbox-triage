@@ -1,19 +1,23 @@
-# Inbox Triage
+# Inbox Triage + NetworkRM
 
-Turn a pile of morning emails into a short summary of what needs your action and what the next step is.
+Two jobs from one Gmail connection: **morning inbox filtering** and a **relationship CRM** of everyone you talk to.
 
-**Live app:** https://inbox-triage.apps.argus.hermessi.com/ (private)
+**Live app:** https://inbox-triage-summary.apps.argus.hermessi.com/ (private)
 
-## Two ways to use it
+## What it does
 
-**Automatic (daily, no clicks).** Open **Settings**, then:
-1. **Connect Gmail** — paste a Google OAuth Client ID (Web client) and approve read-only access. One-time, ~3 minutes; steps are on the settings page.
-2. **Save a Slack webhook URL** — create one in Slack under Apps → Incoming Webhooks, then paste it here. Send a test message to confirm.
-3. **Turn on the daily schedule** — pick a time (default 08:00, your timezone) and the app fetches your inbox, builds the morning summary and posts it to Slack every day on its own. **Run now** fetches and posts immediately.
+- **Inbox tab** — the latest morning summary: which emails need your action, with a next step each. Posted to Slack daily on a schedule if you set one.
+- **Network tab** — every real person in your inbox (newsletters and automated senders are filtered out), with last contact, email count, topic tags, recent chats, and the crucial emails for reference.
+- **Scan more of my inbox** — pulls deeper history (up to 1000 messages) so older relationships show up too.
+- Both views update automatically every time the inbox is fetched (daily run or "Run now").
 
-**Manual (on demand).** Paste Gmail "Show original" text, upload `.eml`/`.txt` files, or try the sample. Every email gets a category (action / reply / wait / FYI / noise), a due date, a suggested next step and a confidence tag; you edit, reclassify, untick or delete, then copy the summary anywhere.
+## Setup (one-time, ~3 minutes)
 
-It uses plain rules, not an AI model: no per-use cost, and email text only goes to the services you connected (Gmail API and your Slack webhook). Settings are stored in the app's own database; nothing else is kept.
+1. **Connect Gmail** — open **Settings**, paste a Google OAuth Client ID (Web client) and approve read-only access. Steps are on the settings page.
+2. **Slack (optional)** — save an incoming webhook URL to have the morning summary posted automatically.
+3. **Schedule (optional)** — pick a time; the report runs on its own every day.
+
+There is no paste flow anymore — the app requires the Gmail connection.
 
 ## Run it
 
@@ -22,16 +26,15 @@ npm install
 PORT=8080 node server.js     # open http://localhost:8080
 ```
 
-The app needs to stay awake for the daily schedule. On the Argus deployment it runs always-on; locally, keep the process running. The scheduler checks every 60 seconds and fires once per day at the scheduled local time.
+The app needs to stay awake for the daily schedule; the Argus deployment runs always-on.
 
 ## Files
 
 | File | Purpose |
 |---|---|
-| `public/triage.js` | Parses and classifies emails, builds the summary |
-| `public/index.html` | The manual three-step interface |
-| `public/settings.html` + `settings.js` | Settings: Gmail connect, Slack webhook, daily schedule |
-| `public/sample.txt` | A sample inbox to try |
-| `server.js` | Serves the app, stores settings, fetches Gmail, posts to Slack, runs the scheduler |
+| `server.js` | Express server: Gmail OAuth + fetch, triage, CRM ingest, Slack relay, daily scheduler, SQLite storage |
+| `public/triage.js` | Rules-based email classification and summary builder (shared by server) |
+| `public/index.html` | Dashboard: Inbox tab and Network (CRM) tab |
+| `public/settings.html` + `settings.js` | Settings: Gmail, Slack, schedule |
 
-More detail: [docs/DESIGN.md](docs/DESIGN.md).
+More detail: [docs/DESIGN.md](docs/DESIGN.md) and [documentation/BRD.md](documentation/BRD.md), [documentation/PRD.md](documentation/PRD.md).

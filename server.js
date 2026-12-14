@@ -49,6 +49,33 @@ db.exec(`CREATE TABLE IF NOT EXISTS settings (
   oauth_verifier TEXT DEFAULT '',
   oauth_client_id TEXT DEFAULT ''
 )`);
+db.exec(`CREATE TABLE IF NOT EXISTS contacts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  email TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL DEFAULT '',
+  last_contact_at TEXT DEFAULT '',
+  first_seen_at TEXT DEFAULT '',
+  email_count INTEGER DEFAULT 0,
+  crucial_count INTEGER DEFAULT 0,
+  topics TEXT DEFAULT '[]',
+  last_subject TEXT DEFAULT '',
+  updated_at TEXT DEFAULT ''
+)`);
+db.exec(`CREATE TABLE IF NOT EXISTS contact_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  contact_id INTEGER NOT NULL REFERENCES contacts(id),
+  gmail_msg_id TEXT NOT NULL UNIQUE,
+  date TEXT DEFAULT '',
+  subject TEXT DEFAULT '',
+  snippet TEXT DEFAULT '',
+  category TEXT DEFAULT '',
+  next_step TEXT DEFAULT '',
+  crucial INTEGER DEFAULT 0,
+  ingested_at TEXT DEFAULT ''
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_contact_messages_contact ON contact_messages(contact_id)');
+db.exec('CREATE INDEX IF NOT EXISTS idx_contact_messages_date ON contact_messages(date)');
+
 const getRow = () => db.prepare('SELECT * FROM settings WHERE id = 1').get() || {};
 const save = (patch) => {
   const row = getRow();
@@ -93,6 +120,28 @@ function walkText(payload, out) {
 function headerOf(payload, name) {
   return (payload.headers || []).find(h => h.name && h.name.toLowerCase() === name.toLowerCase())?.value || '';
 }
+function cleanSnippet(s) {
+  return (s || '').replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' ').trim().slice(0, 320);
+}
+function messageFromFull(full) {
+  const payload = full.payload || {};
+  return {
+    id: full.id,
+    from: headerOf(payload, 'from'),
+    to: headerOf(payload, 'to'),
+    subject: headerOf(payload, 'subject'),
+    date: headerOf(payload, 'date'),
+    snippet: cleanSnippet(full.snippet),
+    body: walkText(payload, []).join('\n').slice(0, 20000),
+  };
+}
+function msgText(msg) {
+  return 'From: ' + msg.from + (msg.to ? '\nTo: ' + msg.to : '') + '\nSubject: ' + msg.subject + (msg.date ? '\nDate: ' + msg.date : '') + '\n\n' + msg.body;
+}
+function isoDate(headerDate, fallback) {
+  const d = headerDate ? Date.parse(headerDate) : NaN;
+  return Number.isFinite(d) ? new Date(d).toISOString() : fallback;
+}
 
 async function gmailToken() {
   const row = getRow();
@@ -110,7 +159,7 @@ async function gmailToken() {
   return d.access_token;
 }
 
-async function fetchInboxServer(maxResults = 25) {
+async function fetchInboxMessages(maxResults = 100) {
   const access = await gmailToken();
   const q = new URLSearchParams({ maxResults: String(maxResults), q: 'in:inbox' });
   const listResp = await fetch(GMAIL_API + '/gmail/v1/users/me/messages?' + q, {
@@ -119,23 +168,127 @@ async function fetchInboxServer(maxResults = 25) {
   if (listResp.status === 401) { save({ access_token: '', access_expires_at: 0 }); throw new Error('Gmail access expired — reconnect'); }
   if (!listResp.ok) throw new Error('Gmail list failed: ' + listResp.status);
   const list = await listResp.json().catch(() => ({}));
-  const parts = [];
+  const out = [];
   for (const m of (list.messages || []).slice(0, maxResults)) {
     const r = await fetch(GMAIL_API + '/gmail/v1/users/me/messages/' + m.id + '?format=full', {
       headers: { Authorization: 'Bearer ' + access },
     });
     if (!r.ok) continue;
     const full = await r.json().catch(() => ({}));
-    const payload = full.payload || {};
-    const from = headerOf(payload, 'from');
-    const subj = headerOf(payload, 'subject');
-    const date = headerOf(payload, 'date');
-    const to = headerOf(payload, 'to');
-    const body = walkText(payload, []).join('\n').slice(0, 20000);
-    if (!from && !subj && !body) continue;
-    parts.push('From: ' + from + (to ? '\nTo: ' + to : '') + '\nSubject: ' + subj + (date ? '\nDate: ' + date : '') + '\n\n' + body);
+    const msg = messageFromFull(full);
+    if (!msg.from && !msg.subject && !msg.body) continue;
+    out.push(msg);
   }
-  return parts.join('\n\n');
+  return out;
+}
+
+function parseContact(from) {
+  const angle = from.match(/<([^>]+)>/);
+  const email = (angle ? angle[1] : from.trim()).toLowerCase().replace(/^mailto:/, '');
+  let name = from.replace(/<[^>]+>/, '').trim().replace(/^["']|["']$/g, '').trim();
+  if (!name) name = email.split('@')[0].replace(/[._-]+/g, ' ');
+  name = name.replace(/\b\w/g, c => c.toUpperCase());
+  return { email, name: name.slice(0, 80) };
+}
+
+const STOPWORDS = new Set('the,to,and,for,of,a,in,on,at,by,with,from,as,is,are,be,been,was,were,this,that,these,those,it,its,you,your,we,our,us,they,their,them,he,she,his,her,i,me,my,have,has,had,will,would,can,could,should,do,does,did,not,no,or,so,if,but,please,re,hi,hello,dear,thanks,thank,regards,reply,re,fw,fwd,meeting,update,email,emails,see,get,let,know,good,great,new,week,tomorrow,today,etc,just,one,time,day,work,going,morning,afternoon,night'.split(','));
+function topicsFor(subjects) {
+  const counts = {};
+  for (const s of subjects) {
+    for (const w of s.toLowerCase().split(/[^a-z0-9']+/)) {
+      if (w.length < 3 || STOPWORDS.has(w)) continue;
+      counts[w] = (counts[w] || 0) + 1;
+    }
+  }
+  return Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([w]) => w);
+}
+
+// ---- CRM ingest ----
+function ingestMessages(msgs, runAt) {
+  const insContact = db.prepare(`INSERT INTO contacts (email, name, first_seen_at, updated_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT(email) DO UPDATE SET name = excluded.name, updated_at = excluded.updated_at`);
+  const getContact = db.prepare('SELECT id FROM contacts WHERE email = ?');
+  const insMsg = db.prepare(`INSERT OR IGNORE INTO contact_messages (contact_id, gmail_msg_id, date, subject, snippet, category, next_step, crucial, ingested_at) VALUES (?,?,?,?,?,?,?,?,?)`);
+  let added = 0;
+  for (const msg of msgs) {
+    if (!msg.from) continue;
+    const c = parseContact(msg.from);
+    const parsed = triageAll(msgText(msg));
+    const t = parsed[0];
+    if (!t || t.category === 'noise') continue;
+    insContact.run(c.email, c.name, runAt, runAt);
+    const contactId = getContact.get(c.email).id;
+    const res = insMsg.run(contactId, msg.id, isoDate(msg.date, runAt), msg.subject.slice(0, 300), msg.snippet, t.category, t.nextStep, (t.needsYou && t.category !== 'noise') ? 1 : 0, runAt);
+    if (res.changes > 0) added++;
+  }
+  refreshContacts(runAt);
+  return added;
+}
+
+function refreshContacts(runAt) {
+  const upd = db.prepare(`UPDATE contacts SET
+    last_contact_at = (SELECT MAX(date) FROM contact_messages WHERE contact_id = contacts.id),
+    email_count = (SELECT COUNT(*) FROM contact_messages WHERE contact_id = contacts.id),
+    crucial_count = (SELECT COUNT(*) FROM contact_messages WHERE contact_id = contacts.id AND crucial = 1),
+    last_subject = (SELECT subject FROM contact_messages WHERE contact_id = contacts.id ORDER BY date DESC LIMIT 1),
+    topics = ?, updated_at = ? WHERE id = ?`);
+  const subjRows = db.prepare('SELECT subject, snippet FROM contact_messages WHERE contact_id = ? ORDER BY date DESC LIMIT 60');
+  const contacts = db.prepare('SELECT id FROM contacts').all();
+  for (const c of contacts) {
+    const rows = subjRows.all(c.id);
+    const topics = topicsFor(rows.map(r => r.subject + ' ' + r.snippet));
+    upd.run(JSON.stringify(topics), runAt, c.id);
+  }
+}
+
+let scanState = null;
+async function scanHistory(max = 1000) {
+  if (scanState && scanState.running) return scanState;
+  scanState = { running: true, fetched: 0, total: 0, added: 0, startedAt: new Date().toISOString(), doneAt: '', error: '' };
+  try {
+    const access = await gmailToken();
+    const runAt = new Date().toISOString();
+    let pageToken = '';
+    let collected = [];
+    while (scanState.fetched < max) {
+      const params = new URLSearchParams({ q: 'in:inbox', maxResults: '200' });
+      if (pageToken) params.set('pageToken', pageToken);
+      const r = await fetch(GMAIL_API + '/gmail/v1/users/me/messages?' + params, { headers: { Authorization: 'Bearer ' + access } });
+      if (r.status === 401) { save({ access_token: '', access_expires_at: 0 }); throw new Error('Gmail access expired — reconnect'); }
+      if (!r.ok) throw new Error('Gmail list failed: ' + r.status);
+      const d = await r.json().catch(() => ({}));
+      const batch = d.messages || [];
+      if (!batch.length) break;
+      for (const b of batch) {
+        const id = b.id;
+        if (!id || scanState.fetched >= max) break;
+        try {
+          const mr = await fetch(GMAIL_API + '/gmail/v1/users/me/messages/' + id + '?format=full', { headers: { Authorization: 'Bearer ' + access } });
+          if (mr.ok) {
+            const full = await mr.json().catch(() => ({}));
+            const msg = messageFromFull(full);
+            if (msg.from || msg.subject || msg.body) collected.push(msg);
+          }
+        } catch {}
+        scanState.fetched++;
+        if (scanState.fetched % 50 === 0) console.log('[scan] fetched', scanState.fetched);
+      }
+      pageToken = d.nextPageToken || '';
+      if (!pageToken) break;
+    }
+    const before = db.prepare('SELECT COUNT(*) c FROM contact_messages').get().c;
+    scanState.added = ingestMessages(collected, runAt);
+    const after = db.prepare('SELECT COUNT(*) c FROM contact_messages').get().c;
+    scanState.total = after;
+    scanState.doneAt = new Date().toISOString();
+  } catch (err) {
+    scanState.error = err.message;
+    scanState.doneAt = new Date().toISOString();
+  } finally {
+    scanState.running = false;
+    console.log('[scan] done added=' + scanState.added + ' total=' + scanState.total + (scanState.error ? ' err=' + scanState.error : ''));
+  }
+  return scanState;
 }
 
 function localNow(tz) {
@@ -151,7 +304,9 @@ async function runJob(manual = false) {
   const status = {};
   const stamps = { started: new Date().toISOString() };
   try {
-    const text = await fetchInboxServer(25);
+    const msgs = await fetchInboxMessages(100);
+    const sorted = [...msgs].sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0));
+    const text = sorted.slice(0, 25).map(msgText).join('\n\n');
     const emails = triageAll(text);
     const summary = buildMorningSummary(emails);
     const needs = emails.filter(e => e.needsYou && e.category !== 'noise').length;
@@ -178,6 +333,8 @@ async function runJob(manual = false) {
     } else {
       status.posted = false;
     }
+    let crmAdded = 0;
+    try { crmAdded = ingestMessages(msgs, stamps.started); } catch (e) { console.error('[crm] ingest failed', e.message); }
     save({
       last_run_at: stamps.started,
       last_run_status: status.posted ? 'ok' : 'ok-no-slack',
@@ -186,7 +343,7 @@ async function runJob(manual = false) {
       last_run_needs: needs,
       last_success_date: localNow(row.timezone).date,
     });
-    status.ok = true; status.emails = emails.length; status.needs = needs; status.urgent = urgent;
+    status.ok = true; status.emails = emails.length; status.needs = needs; status.urgent = urgent; status.crmAdded = crmAdded;
   } catch (err) {
     save({ last_run_at: stamps.started, last_run_status: 'error: ' + err.message });
     status.ok = false; status.error = err.message;
@@ -215,6 +372,9 @@ app.get('/healthz', (_req, res) => res.send('ok'));
 
 app.get('/api/settings', (_req, res) => {
   const row = getRow();
+  const contactsCount = db.prepare('SELECT COUNT(*) c FROM contacts').get().c;
+  const networkUpdated = db.prepare('SELECT MAX(updated_at) m FROM contacts').get().m || '';
+  const scanning = scanState && scanState.running;
   res.json({
     gmailClientId: row.client_id || '',
     gmailConnected: !!row.refresh_token,
@@ -229,6 +389,9 @@ app.get('/api/settings', (_req, res) => {
     lastSummary: row.last_summary || '',
     lastRunEmails: row.last_run_emails || 0,
     lastRunNeeds: row.last_run_needs || 0,
+    contactsCount,
+    networkUpdatedAt: networkUpdated,
+    scanning,
   });
 });
 
@@ -335,7 +498,64 @@ app.post('/api/run', async (_req, res) => {
   res.json(await runJob(true));
 });
 
-// Run every 60 seconds; also right after boot (only fires if the scheduled time has passed).
+// ---- Network (Personal CRM) ----
+app.get('/api/network', (req, res) => {
+  const q = ((req.query.q || '') + '').trim().toLowerCase();
+  let rows;
+  if (q) {
+    rows = db.prepare(`SELECT * FROM contacts WHERE email LIKE ? OR name LIKE ? ORDER BY last_contact_at DESC LIMIT 100`).all('%' + q + '%', '%' + q + '%');
+  } else {
+    rows = db.prepare('SELECT * FROM contacts ORDER BY last_contact_at DESC LIMIT 100').all();
+  }
+  res.json({
+    contacts: rows.map(r => ({
+      id: r.id,
+      name: r.name,
+      email: r.email,
+      lastContact: r.last_contact_at || '',
+      emailCount: r.email_count || 0,
+      crucialCount: r.crucial_count || 0,
+      lastSubject: r.last_subject || '',
+      topics: JSON.parse(r.topics || '[]'),
+    })),
+  });
+});
+
+app.get('/api/network/status', (_req, res) => {
+  res.json(scanState || { running: false, fetched: 0, total: 0, added: 0, startedAt: '', doneAt: '', error: '' });
+});
+
+app.get('/api/network/:id', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isFinite(id)) return res.status(400).json({ error: 'Bad contact id' });
+  const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(id);
+  if (!contact) return res.status(404).json({ error: 'Contact not found' });
+  const chats = db.prepare('SELECT date, subject, snippet FROM contact_messages WHERE contact_id = ? ORDER BY date DESC LIMIT 5').all(id);
+  const crucial = db.prepare('SELECT date, subject, snippet, category, next_step FROM contact_messages WHERE contact_id = ? AND crucial = 1 ORDER BY date DESC LIMIT 10').all(id);
+  res.json({
+    contact: {
+      id: contact.id,
+      name: contact.name,
+      email: contact.email,
+      lastContact: contact.last_contact_at || '',
+      firstSeen: contact.first_seen_at || '',
+      emailCount: contact.email_count || 0,
+      crucialCount: contact.crucial_count || 0,
+      lastSubject: contact.last_subject || '',
+      topics: JSON.parse(contact.topics || '[]'),
+    },
+    chats,
+    crucial,
+  });
+});
+
+app.post('/api/network/scan', async (req, res) => {
+  const max = Math.min(2000, Math.max(50, Number((req.body && req.body.max) || 1000)));
+  if (scanState && scanState.running) return res.status(409).json({ error: 'A scan is already running.' });
+  res.json({ started: true, max });
+  scanHistory(max).catch(() => {});
+});
+
 setInterval(() => { maybeRunScheduled().catch(e => console.error('[scheduler]', e.message)); }, 60_000);
 maybeRunScheduled().catch(e => console.error('[scheduler boot]', e.message));
 
