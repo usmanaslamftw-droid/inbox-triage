@@ -1,12 +1,24 @@
 import express from 'express';
 import path from 'node:path';
+import fs from 'node:fs';
+import os from 'node:os';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { triageAll, buildMorningSummary } from './public/triage.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = process.env.DATA_DIR || __dirname;
+// $DATA_DIR is the durable writable location on the platform; fall back to a
+// writable local folder, then to a temp folder if the app root is read-only.
+function pickDataDir() {
+  const candidates = [process.env.DATA_DIR, path.join(__dirname, 'data'), path.join(os.tmpdir(), 'inbox-triage-data')].filter(Boolean);
+  for (const dir of candidates) {
+    try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, '.probe'), 'ok'); fs.rmSync(path.join(dir, '.probe')); return dir; } catch {}
+  }
+  return os.tmpdir();
+}
+const DATA_DIR = pickDataDir();
+console.log('[data] using ' + DATA_DIR);
 const TOKEN_URL = process.env.GOOGLE_TOKEN_URL || 'https://oauth2.googleapis.com/token';
 const AUTH_URL = process.env.GOOGLE_AUTH_URL || 'https://accounts.google.com/o/oauth2/v2/auth';
 const REVOKE_URL = process.env.GOOGLE_REVOKE_URL || 'https://oauth2.googleapis.com/revoke';
