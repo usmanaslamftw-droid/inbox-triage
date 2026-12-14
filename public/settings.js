@@ -1,11 +1,13 @@
 const $ = id => document.getElementById(id);
 
+let preconfigured = false;
 const ZONES = ['Asia/Karachi', 'Asia/Dubai', 'Asia/Riyadh', 'Asia/Kolkata', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'Australia/Sydney', 'UTC'];
 
 function setStatus(msg, ok) {
   const box = $('status');
   box.className = ok ? 'status ok' : 'status err';
   box.textContent = msg;
+  box.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 function pill(el, ok, text) {
   el.innerHTML = `<span class="pill ${ok ? 'ok' : 'off'}">${text}</span>`;
@@ -22,10 +24,12 @@ async function refresh() {
     if (!s.gmailClientId) $('client-id').value = '';
     else if (!$('client-id').value) $('client-id').value = s.gmailClientId;
     $('connect-btn').style.display = s.gmailConnected ? 'none' : '';
+    preconfigured = !!s.gmailPreconfigured;
+    $('client-fields').style.display = (s.gmailConnected || preconfigured) ? 'none' : '';
     $('disconnect-btn').style.display = s.gmailConnected ? '' : 'none';
     $('gmail-meta').textContent = s.gmailConnected
       ? `Connected as ${s.gmailEmail || 'your Google account'}. The app can read your inbox automatically.`
-      : 'Not connected. Paste a Client ID and connect.' + (s.gmailSecretSet ? ' (client secret saved)' : '');
+      : (s.gmailPreconfigured ? 'Not connected. Click Connect Gmail and sign in with your test Google account.' : 'Not connected. Paste a Client ID and connect.');
     pill($('gmail-pill'), s.gmailConnected, s.gmailConnected ? 'Connected' : 'Not connected');
     $('slack-url').value = s.slackConfigured ? s.slackMasked : '';
     $('slack-url').dataset.configured = s.slackConfigured ? '1' : '';
@@ -50,7 +54,7 @@ $('redirect-uri').textContent = location.origin + '/oauth2callback';
 
 $('connect-btn').onclick = async () => {
   const clientId = $('client-id').value.trim();
-  if (!/^\d+-[\w.-]+\.apps\.googleusercontent\.com$/.test(clientId)) {
+  if (!(preconfigured && !clientId) && !/^\d+-[\w.-]+\.apps\.googleusercontent\.com$/.test(clientId)) {
     setStatus('That does not look like a Google OAuth Client ID (should end with .apps.googleusercontent.com).', false);
     return;
   }

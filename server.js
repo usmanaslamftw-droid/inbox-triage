@@ -26,6 +26,8 @@ const GMAIL_API = process.env.GMAIL_API_BASE || 'https://gmail.googleapis.com';
 const SLACK_BASE = process.env.SLACK_RELAY_BASE || ''; // test hook: rewrites hooks.slack.com for local mocks
 // The public callback URL registered in Google Cloud. Behind the platform proxy
 // the Host header can be an internal name, so never build it from Host alone.
+const ENV_CLIENT_ID = (process.env.GOOGLE_CLIENT_ID || '').trim();
+const ENV_CLIENT_SECRET = (process.env.GOOGLE_CLIENT_SECRET || '').trim();
 const PUBLIC_URL = (process.env.PUBLIC_URL || 'https://inbox-triage-summary.apps.argus.hermessi.com').replace(/\/$/, '');
 function redirectUri(req) {
   if (process.env.OAUTH_REDIRECT) return process.env.OAUTH_REDIRECT;
@@ -161,7 +163,7 @@ async function gmailToken() {
   const r = await fetch(TOKEN_URL, {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ refresh_token: row.refresh_token, client_id: row.client_id, ...(row.oauth_client_secret ? { client_secret: row.oauth_client_secret } : {}), grant_type: 'refresh_token' }),
+    body: new URLSearchParams({ refresh_token: row.refresh_token, client_id: row.client_id, ...((row.oauth_client_secret || (row.client_id === ENV_CLIENT_ID && ENV_CLIENT_SECRET)) ? { client_secret: row.oauth_client_secret || ENV_CLIENT_SECRET } : {}), grant_type: 'refresh_token' }),
   });
   const d = await r.json().catch(() => ({}));
   if (!r.ok || !d.access_token) throw new Error('Gmail refresh failed: ' + (d.error_description || d.error || r.status));
@@ -388,6 +390,7 @@ app.get('/api/settings', (_req, res) => {
   res.json({
     gmailClientId: row.client_id || '',
     gmailSecretSet: !!row.oauth_client_secret,
+    gmailPreconfigured: !!(ENV_CLIENT_ID && ENV_CLIENT_SECRET),
     gmailConnected: !!row.refresh_token,
     gmailEmail: row.gmail_email || '',
     slackConfigured: !!row.slack_webhook,
@@ -421,9 +424,9 @@ app.post('/api/settings', (req, res) => {
 });
 
 app.post('/api/gmail/auth-url', (req, res) => {
-  const clientId = (req.body && req.body.clientId || '').trim();
+  const clientId = (req.body && req.body.clientId || '').trim() || ENV_CLIENT_ID;
   if (!/^\d+-[\w.-]+\.apps\.googleusercontent\.com$/.test(clientId)) return res.status(400).json({ error: 'Invalid OAuth Client ID' });
-  const clientSecret = (req.body && req.body.clientSecret || '').trim();
+  const clientSecret = (req.body && req.body.clientSecret || '').trim() || (clientId === ENV_CLIENT_ID ? ENV_CLIENT_SECRET : '');
   const verifier = b64url(crypto.randomBytes(32));
   const state = crypto.randomBytes(16).toString('hex');
   save({ oauth_state: state, oauth_verifier: verifier, oauth_client_id: clientId, oauth_client_secret: clientSecret });
@@ -459,7 +462,7 @@ app.get('/oauth2callback', async (req, res) => {
     const d = await r.json().catch(() => ({}));
     if (!r.ok || !d.access_token) {
       console.log('[oauth] token exchange failed status=' + r.status + ' error=' + (d.error || '') + ' desc=' + (d.error_description || ''));
-      throw new Error(d.error_description || d.error || ('exchange failed (' + r.status + ')'));
+      throw new Error(d.error === 'invalid_client' ? 'Google rejected the client secret. Copy it again from Google Cloud Console → Credentials → your OAuth client.' : (d.error_description || d.error || ('exchange failed (' + r.status + ')')));
     }
     console.log('[oauth] exchange ok; refresh_token=' + (d.refresh_token ? 'yes' : 'NO') + ' expires=' + (d.expires_in || '?'));
     let email = '';

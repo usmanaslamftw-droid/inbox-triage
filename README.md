@@ -17,6 +17,8 @@ Two jobs from one Gmail connection: **morning inbox filtering** and a **relation
 2. **Slack (optional)** — save an incoming webhook URL to have the morning summary posted automatically.
 3. **Schedule (optional)** — pick a time; the report runs on its own every day.
 
+Optional: set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` as environment variables and the Client ID/secret fields disappear; Connect works straight away and survives redeploys.
+
 There is no paste flow anymore — the app requires the Gmail connection.
 
 ## Run it
