@@ -32,6 +32,8 @@ Browser: input → triage.js (rules) → review → summary (copy)
 Server (Node + Express): serves the page only — no storage, no APIs
 ```
 
+**Sources.** Paste text, upload files, **or connect Gmail directly**: the app runs Google's OAuth PKCE flow in the browser (you paste a Web client ID once), then reads your recent inbox through the Gmail API. The access token lives in your browser's local storage and refreshes automatically; the server never sees it. Text parsed from a live inbox is converted to the same shape as pasted exports, so triage behaves identically.
+
 **Parsing** (`public/triage.js`). Splits pasted text on `From:` lines (Gmail "Show original", .eml, mbox-style) and falls back to blank-line blocks. Extracts sender name/email, subject, date, body.
 
 **Classification.** Rules decide category and confidence:

@@ -66,6 +66,12 @@
   .badge.medium { background: #f8efd8; color: var(--warn); }
   .badge.low { background: var(--accent-soft); color: var(--low); }
   .cols { display: grid; grid-template-columns: 28px 1fr 170px 120px 150px 28px; gap: 10px; padding: 0 14px 6px; font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-soft); }
+  .seg { display: inline-flex; background: #efe9df; border: 1px solid var(--line); border-radius: 9px; padding: 3px; margin-bottom: 16px; gap: 3px; }
+  .seg .seg-btn { border: none; background: transparent; color: var(--ink-soft); font-weight: 600; font-size: 13px; padding: 7px 16px; border-radius: 7px; }
+  .seg .seg-btn.on { background: var(--card); color: var(--ink); box-shadow: var(--shadow); }
+  details summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--ink-soft); }
+  details[open] summary { color: var(--ink); }
+  code { background: #f3eee7; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
   .empty { padding: 36px 20px; text-align: center; color: var(--ink-soft); }
   .empty strong { display: block; color: var(--ink); margin-bottom: 4px; }
 
@@ -110,6 +116,11 @@
   </div>
 
   <section id="stage-input" class="panel" style="padding:20px">
+    <div class="seg">
+      <button class="seg-btn on" data-src="paste" type="button">Paste / upload</button>
+      <button class="seg-btn" data-src="gmail" type="button">Gmail</button>
+    </div>
+    <div id="paste-pane">
     <label class="field" for="emails">Emails (paste Gmail "Show original", .eml exports, or plain blocks)</label>
     <textarea id="emails" placeholder="Paste emails here. Each should start with a From: line — Gmail → ⋮ → Show original, or export an .eml file. If you paste plain text without headers, blank lines separate emails."></textarea>
     <div class="bar">
@@ -121,6 +132,37 @@
       </span>
     </div>
     <input id="file-input" type="file" accept=".eml,.txt,.mbox,.md" multiple class="hidden">
+    </div>
+    <div id="gmail-pane" class="hidden">
+      <label class="field" for="gmail-client-id">Google OAuth Client ID (Web client)</label>
+      <input id="gmail-client-id" type="text" placeholder="1234567890-xxxxxxxx.apps.googleusercontent.com" autocomplete="off" spellcheck="false">
+      <div class="bar">
+        <span class="hint" id="gmail-hint">One-time setup: create a Web client in Google Cloud Console and paste its Client ID. Tokens stay in this browser only.</span>
+        <span style="display:flex;gap:8px;align-items:center">
+          <button class="ghost" id="gmail-disconnect" type="button" style="display:none">Disconnect</button>
+          <button class="primary" id="gmail-connect" type="button">Connect Gmail</button>
+        </span>
+      </div>
+      <div id="gmail-loaded" class="hidden" style="margin-top:14px">
+        <label class="field" for="gmail-count">Emails to load</label>
+        <div style="display:flex;gap:8px;align-items:center">
+          <input id="gmail-count" type="number" min="1" max="50" value="20" style="width:110px">
+          <button class="ghost" id="gmail-load" type="button">Load recent inbox</button>
+        </div>
+        <p class="hint" id="gmail-status"></p>
+      </div>
+      <details style="margin-top:16px">
+        <summary>How to get a Client ID (one-time, ~3 minutes)</summary>
+        <ol style="font-size:13px;line-height:1.7;padding-left:18px;color:var(--ink-soft)">
+          <li>Open <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer">Google Cloud Console → APIs &amp; Services → Credentials</a>. Create a project or use an existing one.</li>
+          <li>Enable the Gmail API: <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com" target="_blank" rel="noreferrer">APIs &amp; Services → Library → Gmail API → Enable</a>.</li>
+          <li>Click <b>Create Credentials → OAuth client ID</b>, application type <b>Web application</b>.</li>
+          <li>Under <b>Authorized JavaScript origins</b> add <code>https://inbox-triage-summary.apps.argus.hermessi.com</code> (and <code>http://localhost:8080</code> for local testing).</li>
+          <li>Under <b>Authorized redirect URIs</b> add <code>https://inbox-triage-summary.apps.argus.hermessi.com/oauth2callback</code> (and <code>http://localhost:8080/oauth2callback</code>).</li>
+          <li>Click <b>Create</b>, then copy the <b>Client ID</b> (the long string ending in <code>.apps.googleusercontent.com</code>) and paste it above. The Client Secret is never needed — this app uses the PKCE flow.</li>
+        </ol>
+      </details>
+    </div>
   </section>
 
   <section id="stage-review" class="hidden">
@@ -147,6 +189,7 @@
 </main>
 <script type="module">
 import { triageAll, buildMorningSummary, esc } from './triage.js';
+import { startGmailAuth, handleGmailCallback, fetchInbox, disconnectGmail, isConnected, getStoredClientId } from './gmail.js';
 
 const $ = id => document.getElementById(id);
 const state = { emails: [] };
@@ -229,6 +272,75 @@ $('file-input').addEventListener('change', async e => {
   $('input-hint').textContent = 'Added ' + files.length + ' file' + (files.length === 1 ? '' : 's') + '. Click "Triage inbox" to continue.';
   e.target.value = '';
 });
+
+/* ---- Gmail tab ---- */
+document.querySelectorAll('#stage-input .seg .seg-btn').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('#stage-input .seg .seg-btn').forEach(b => b.classList.toggle('on', b === btn));
+    const src = btn.dataset.src;
+    $('paste-pane').classList.toggle('hidden', src !== 'paste');
+    $('gmail-pane').classList.toggle('hidden', src !== 'gmail');
+  };
+});
+
+function switchTab(src) {
+  document.querySelectorAll('#stage-input .seg .seg-btn').forEach(b => b.classList.toggle('on', b.dataset.src === src));
+  $('paste-pane').classList.toggle('hidden', src !== 'paste');
+  $('gmail-pane').classList.toggle('hidden', src !== 'gmail');
+}
+
+function gmailUi() {
+  const connected = isConnected();
+  $('gmail-connect').style.display = connected ? 'none' : '';
+  $('gmail-disconnect').style.display = connected ? '' : 'none';
+  $('gmail-loaded').classList.toggle('hidden', !connected);
+  if (connected) {
+    $('gmail-hint').textContent = 'Gmail is connected in this browser. Load your recent inbox to triage it.';
+  }
+}
+
+$('gmail-connect').onclick = () => {
+  const clientId = $('gmail-client-id').value.trim();
+  if (!/^\d+-[\w.-]+\.apps\.googleusercontent\.com$/.test(clientId)) {
+    $('gmail-hint').textContent = 'That does not look like a Google OAuth Client ID. It ends with .apps.googleusercontent.com.';
+    return;
+  }
+  startGmailAuth(clientId, window.location.origin + '/oauth2callback');
+};
+
+$('gmail-disconnect').onclick = () => { disconnectGmail(); gmailUi(); $('gmail-status').textContent = ''; };
+
+$('gmail-load').onclick = async () => {
+  const count = Math.min(50, Math.max(1, Number($('gmail-count').value) || 20));
+  $('gmail-load').disabled = true;
+  $('gmail-status').textContent = 'Reading the last ' + count + ' inbox emails…';
+  try {
+    const text = await fetchInbox(count);
+    if (!text.trim()) { $('gmail-status').textContent = 'Inbox is empty — nothing to triage.'; return; }
+    $('emails').value = text;
+    state.emails = triageAll(text);
+    if (!state.emails.length) { $('gmail-status').textContent = 'Loaded, but no emails parsed.'; return; }
+    setStage(true);
+    render();
+    $('gmail-status').textContent = 'Loaded ' + state.emails.length + ' emails. Review the triage on the next step.';
+  } catch (err) {
+    $('gmail-status').textContent = err.message;
+  } finally {
+    $('gmail-load').disabled = false;
+  }
+};
+
+(async () => {
+  if (await handleGmailCallback()) {
+    $('gmail-client-id').value = getStoredClientId();
+    gmailUi();
+    switchTab('gmail');
+    $('gmail-hint').textContent = 'Connected! Load your inbox to start.';
+  } else {
+    $('gmail-client-id').value = getStoredClientId() || '';
+    gmailUi();
+  }
+})();
 
 $('back-btn').onclick = () => setStage(false);
 

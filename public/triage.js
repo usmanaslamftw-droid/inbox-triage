@@ -135,7 +135,10 @@ export function triageEmail(e) {
 
   let nextStep;
   if (category === 'action') {
-    const t = hay.match(/(?:please\s+)?(?:review|approve|prepare|send(?: me)?|provide|submit|confirm|fix|update|create|complete|sign|fill|resolve|finalize|draft|schedule|book|look into|investigate|address|follow up on)[^.?!]{0,90}/i);
+    // Prefer a clean task phrase from the subject; fall back to the first action clause anywhere.
+    const subjClean = subj.replace(/^\s*(?:re|fwd?|fw)\s*:\s*/i, '').trim();
+    const source = ACTION_RE.test(subjClean) ? subjClean : hay;
+    const t = source.match(/(?:please\s+)?(?:review|approve|prepare|send(?: me)?|provide|submit|confirm|fix|update|create|complete|sign|fill|resolve|finalize|draft|schedule|book|look into|investigate|address|follow up on)[^.?!]{0,90}/i);
     let what = t ? t[0].replace(/^(please\s+)?/i, '').trim() : 'Respond to the request';
     what = what.replace(/\s+(?:by|before|until|no later than)\s.*$/i, '').trim();
     what = what.charAt(0).toUpperCase() + what.slice(1);
