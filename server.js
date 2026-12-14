@@ -420,6 +420,7 @@ app.post('/api/gmail/auth-url', (req, res) => {
   save({ oauth_state: state, oauth_verifier: verifier, oauth_client_id: clientId, oauth_client_secret: clientSecret });
   const challenge = b64url(crypto.createHash('sha256').update(verifier).digest());
   const redirect = process.env.OAUTH_REDIRECT || (req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http') + '://' + req.headers.host + '/oauth2callback';
+  console.log('[oauth] auth-url clientId=' + clientId + ' secretSet=' + (clientSecret ? 'yes' : 'no') + ' redirect=' + redirect);
   const params = new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirect,
@@ -437,8 +438,8 @@ app.post('/api/gmail/auth-url', (req, res) => {
 app.get('/oauth2callback', async (req, res) => {
   const { code, state, error } = req.query;
   const row = getRow();
-  if (error) return res.redirect('/settings.html?err=' + encodeURIComponent(error));
-  if (!code || !state || state !== row.oauth_state) return res.redirect('/settings.html?err=' + encodeURIComponent('OAuth state mismatch — try connecting again.'));
+  if (error) { console.log('[oauth] google error param: ' + error + ' desc=' + (req.query.error_description || '')); return res.redirect('/settings.html?err=' + encodeURIComponent(error + (req.query.error_description ? ': ' + req.query.error_description : ''))); }
+  if (!code || !state || state !== row.oauth_state) { console.log('[oauth] state mismatch (got state=' + (state || '') + ')' + (state && state !== row.oauth_state ? ' — possible double-click or stale page' : '')); return res.redirect('/settings.html?err=' + encodeURIComponent('OAuth state mismatch — try connecting again.')); }
   const redirect = process.env.OAUTH_REDIRECT || (req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http') + '://' + req.headers.host + '/oauth2callback';
   try {
     const r = await fetch(TOKEN_URL, {
@@ -447,7 +448,11 @@ app.get('/oauth2callback', async (req, res) => {
       body: new URLSearchParams({ code, client_id: row.oauth_client_id, redirect_uri: redirect, grant_type: 'authorization_code', code_verifier: row.oauth_verifier, ...(row.oauth_client_secret ? { client_secret: row.oauth_client_secret } : {}) }),
     });
     const d = await r.json().catch(() => ({}));
-    if (!r.ok || !d.access_token) throw new Error(d.error_description || d.error || 'exchange failed');
+    if (!r.ok || !d.access_token) {
+      console.log('[oauth] token exchange failed status=' + r.status + ' error=' + (d.error || '') + ' desc=' + (d.error_description || ''));
+      throw new Error(d.error_description || d.error || ('exchange failed (' + r.status + ')'));
+    }
+    console.log('[oauth] exchange ok; refresh_token=' + (d.refresh_token ? 'yes' : 'NO') + ' expires=' + (d.expires_in || '?'));
     let email = '';
     try {
       const p = await fetch(GMAIL_API + '/gmail/v1/users/me/profile', { headers: { Authorization: 'Bearer ' + d.access_token } });
