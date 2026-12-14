@@ -59,9 +59,31 @@ $('connect-btn').onclick = async () => {
     const r = await fetch('/api/gmail/auth-url', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ clientId, clientSecret }) });
     const d = await r.json();
     if (!r.ok || !d.url) { setStatus(d.error || 'Could not start Google sign-in.', false); return; }
-    window.location.href = d.url;
+    // Google refuses to show its sign-in page inside a frame (403), e.g. the
+    // Argus "Edit live" panel. When framed, open sign-in in a new tab instead.
+    let framed = true;
+    try { framed = window.self !== window.top; } catch {}
+    if (!framed) { window.location.href = d.url; return; }
+    const tab = window.open(d.url, '_blank');
+    if (!tab) {
+      $('status').className = 'status err';
+      $('status').innerHTML = 'Your browser blocked the Google sign-in tab. <a href="' + d.url.replace(/"/g, '&quot;') + '" target="_blank" rel="noopener">Open Google sign-in</a>';
+    } else {
+      setStatus('Finish signing in on the Google tab. This page will update when Gmail is connected.', true);
+    }
+    waitForConnection();
   } catch (e) { setStatus(e.message, false); }
 };
+
+async function waitForConnection() {
+  for (let i = 0; i < 100; i++) {
+    await new Promise(r => setTimeout(r, 3000));
+    try {
+      const s = await (await fetch('/api/settings')).json();
+      if (s.gmailConnected) { await refresh(); setStatus('Gmail connected!', true); return; }
+    } catch {}
+  }
+}
 
 $('disconnect-btn').onclick = async () => {
   await fetch('/api/gmail/disconnect', { method: 'POST' });
