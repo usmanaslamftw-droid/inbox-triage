@@ -18,7 +18,6 @@ function pickDataDir() {
   return os.tmpdir();
 }
 const DATA_DIR = pickDataDir();
-console.log('[data] env DATA_DIR=' + JSON.stringify(process.env.DATA_DIR) + ' HOME=' + JSON.stringify(process.env.HOME) + ' PWD=' + JSON.stringify(process.env.PWD));
 console.log('[data] using ' + DATA_DIR);
 const TOKEN_URL = process.env.GOOGLE_TOKEN_URL || 'https://oauth2.googleapis.com/token';
 const AUTH_URL = process.env.GOOGLE_AUTH_URL || 'https://accounts.google.com/o/oauth2/v2/auth';
@@ -45,6 +44,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS settings (
   last_summary TEXT DEFAULT '',
   last_run_emails INTEGER DEFAULT 0,
   last_run_needs INTEGER DEFAULT 0,
+  last_success_date TEXT DEFAULT '',
   oauth_state TEXT DEFAULT '',
   oauth_verifier TEXT DEFAULT '',
   oauth_client_id TEXT DEFAULT ''
@@ -53,19 +53,19 @@ const getRow = () => db.prepare('SELECT * FROM settings WHERE id = 1').get() || 
 const save = (patch) => {
   const row = getRow();
   const next = { ...row, ...patch };
-  db.prepare(`INSERT INTO settings (id, client_id, refresh_token, access_token, access_expires_at, gmail_email, slack_webhook, daily_enabled, schedule_time, timezone, last_run_at, last_run_status, last_summary, last_run_emails, last_run_needs, oauth_state, oauth_verifier, oauth_client_id)
-    VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  db.prepare(`INSERT INTO settings (id, client_id, refresh_token, access_token, access_expires_at, gmail_email, slack_webhook, daily_enabled, schedule_time, timezone, last_run_at, last_run_status, last_summary, last_run_emails, last_run_needs, last_success_date, oauth_state, oauth_verifier, oauth_client_id)
+    VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       client_id=excluded.client_id, refresh_token=excluded.refresh_token, access_token=excluded.access_token,
       access_expires_at=excluded.access_expires_at, gmail_email=excluded.gmail_email, slack_webhook=excluded.slack_webhook,
       daily_enabled=excluded.daily_enabled, schedule_time=excluded.schedule_time, timezone=excluded.timezone,
       last_run_at=excluded.last_run_at, last_run_status=excluded.last_run_status, last_summary=excluded.last_summary,
-      last_run_emails=excluded.last_run_emails, last_run_needs=excluded.last_run_needs, oauth_state=excluded.oauth_state,
-      oauth_verifier=excluded.oauth_verifier, oauth_client_id=excluded.oauth_client_id`)
+      last_run_emails=excluded.last_run_emails, last_run_needs=excluded.last_run_needs, last_success_date=excluded.last_success_date,
+      oauth_state=excluded.oauth_state, oauth_verifier=excluded.oauth_verifier, oauth_client_id=excluded.oauth_client_id`)
     .run(next.client_id || '', next.refresh_token || '', next.access_token || '', next.access_expires_at || 0,
       next.gmail_email || '', next.slack_webhook || '', next.daily_enabled ? 1 : 0, next.schedule_time || '08:00',
       next.timezone || 'Asia/Karachi', next.last_run_at || '', next.last_run_status || '', next.last_summary || '',
-      next.last_run_emails || 0, next.last_run_needs || 0, next.oauth_state || '', next.oauth_verifier || '', next.oauth_client_id || '');
+      next.last_run_emails || 0, next.last_run_needs || 0, next.last_success_date || '', next.oauth_state || '', next.oauth_verifier || '', next.oauth_client_id || '');
   return getRow();
 };
 
@@ -184,6 +184,7 @@ async function runJob(manual = false) {
       last_summary: summary.text,
       last_run_emails: emails.length,
       last_run_needs: needs,
+      last_success_date: localNow(row.timezone).date,
     });
     status.ok = true; status.emails = emails.length; status.needs = needs; status.urgent = urgent;
   } catch (err) {
@@ -200,9 +201,7 @@ async function maybeRunScheduled() {
   const [h, m] = (row.schedule_time || '08:00').split(':').map(Number);
   const target = String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
   if (now.time < target) return false;
-  const last = row.last_run_at ? new Date(row.last_run_at).toISOString() : '';
-  const lastDate = last ? localNow(row.timezone).date : '';
-  if (last && lastDate === now.date) return false; // already ran today
+  if (row.last_success_date === now.date) return false; // already ran successfully today
   const res = await runJob(true);
   console.log('[scheduler] fired at', now.iso, '->', JSON.stringify(res));
   return true;
