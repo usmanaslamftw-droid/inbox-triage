@@ -22,7 +22,7 @@
   .card h2 { margin: 0 0 4px; font-size: 15px; font-weight: 600; }
   .card .desc { margin: 0 0 14px; font-size: 13px; color: var(--ink-soft); }
   label.field { display: block; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-soft); margin: 12px 0 6px; }
-  input[type=text], input[type=url], input[type=time], select { font: inherit; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; width: 100%; }
+  input[type=text], input[type=password], input[type=url], input[type=time], select { font: inherit; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; width: 100%; }
   input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color: #c2410c; }
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   .row input[type=time] { width: 110px; }
@@ -94,6 +94,32 @@
       <button class="ghost" id="test-slack-btn" type="button">Send test message</button>
       <span id="slack-pill"></span>
     </div>
+  </div>
+
+  <div class="card">
+    <h2>AI summaries (optional)</h2>
+    <p class="desc">Add a free Google Gemini key and the Network tab writes each relationship summary with AI instead of the built-in rules. Without a key, or if the free limit runs out, the rules summary is used.</p>
+    <div id="ai-fields">
+    <label class="field" for="ai-key">Gemini API key</label>
+    <input id="ai-key" type="password" placeholder="AIza…" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button class="primary" id="save-ai-btn" type="button">Save key</button>
+      <button class="ghost" id="test-ai-btn" type="button">Test key</button>
+      <button class="ghost" id="refresh-ai-btn" type="button">Write summaries now</button>
+      <button class="ghost" id="clear-ai-btn" type="button" style="display:none">Remove key</button>
+      <span id="ai-pill"></span>
+    </div>
+    <p class="meta" id="ai-meta"></p>
+    <details>
+      <summary>How to get a free key (~1 minute)</summary>
+      <ol>
+        <li>Open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Google AI Studio → API keys</a> and sign in with any Google account.</li>
+        <li>Click <b>Create API key</b>. No card is needed for the free tier.</li>
+        <li>Paste the key above, click <b>Save key</b>, then <b>Test key</b>.</li>
+      </ol>
+      <p class="meta">Each run sends the subject and the first lines of recent emails for people whose mail changed to Google's Gemini API, up to 3 requests per run. Google may use free-tier requests to improve its products.</p>
+    </details>
   </div>
 
   <div class="card">

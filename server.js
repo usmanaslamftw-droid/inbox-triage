@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { triageAll, buildMorningSummary } from './public/triage.js';
 import { extractSignature, excerptOf, personKey, relationshipSummary } from './lib/people.js';
+import { summarizePeople, testKey, MODEL as AI_MODEL } from './lib/ai.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // $DATA_DIR is the durable writable location on the platform; fall back to a
@@ -124,6 +125,14 @@ db.exec(`CREATE TABLE IF NOT EXISTS person_messages (
   ingested_at TEXT DEFAULT ''
 )`);
 db.exec('CREATE INDEX IF NOT EXISTS idx_person_messages_person ON person_messages(person_id)');
+for (const col of ['ai_summary TEXT DEFAULT \'\'', 'ai_sig TEXT DEFAULT \'\'', 'ai_at TEXT DEFAULT \'\'']) {
+  try { db.exec('ALTER TABLE people ADD COLUMN ' + col); } catch {} // already added
+}
+db.exec('CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT DEFAULT \'\')');
+const kvGet = (k) => (db.prepare('SELECT value FROM kv WHERE key = ?').get(k) || {}).value || '';
+const kvSet = (k, v) => db.prepare('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v);
+const ENV_GEMINI_KEY = (process.env.GEMINI_API_KEY || '').trim();
+const aiKey = () => ENV_GEMINI_KEY || kvGet('gemini_api_key');
 
 const getRow = () => db.prepare('SELECT * FROM settings WHERE id = 1').get() || {};
 const save = (patch) => {
@@ -327,6 +336,35 @@ function refreshPeople(runAt) {
   }
 }
 
+// Optional AI summaries: only people whose emails changed since their last AI summary,
+// newest first; capped per run so a free-tier key lasts. Rules summary stays as fallback.
+let aiRunning = false;
+async function refreshAiSummaries(force = false) {
+  const key = aiKey();
+  if (!key || aiRunning) return { skipped: true };
+  aiRunning = true;
+  try {
+    const msgsOf = db.prepare('SELECT date, subject, snippet, excerpt FROM person_messages WHERE person_id = ? ORDER BY date DESC LIMIT 8');
+    const rows = db.prepare('SELECT * FROM people WHERE email_count > 0 ORDER BY last_contact_at DESC').all();
+    const candidates = [];
+    for (const r of rows) {
+      const sig = `${r.email_count}|${r.last_contact_at}|${r.name}`;
+      if (!force && r.ai_sig === sig && r.ai_summary) continue;
+      candidates.push({ id: r.id, name: r.name, title: r.title, org: r.org, emails: JSON.parse(r.emails || '[]'), count: r.email_count, sig, msgs: msgsOf.all(r.id) });
+    }
+    if (!candidates.length) return { updated: 0, pending: 0 }; // nothing changed; keep the last status
+    const { done, error } = await summarizePeople(key, candidates, getRow().gmail_email || '');
+    const upd = db.prepare('UPDATE people SET ai_summary = ?, ai_sig = ?, ai_at = ? WHERE id = ?');
+    const at = new Date().toISOString();
+    for (const d of done) upd.run(d.summary, d.sig, at, d.id);
+    const st = { at, updated: done.length, pending: candidates.length - done.length, error };
+    kvSet('ai_status', JSON.stringify(st));
+    console.log('[ai] updated=' + st.updated + ' pending=' + st.pending + (error ? ' err=' + error : ''));
+    return st;
+  } finally { aiRunning = false; }
+}
+const aiStatus = () => { try { return JSON.parse(kvGet('ai_status') || '{}'); } catch { return {}; } };
+
 let scanState = null;
 async function scanHistory(max = 1000) {
   if (scanState && scanState.running) return scanState;
@@ -364,6 +402,7 @@ async function scanHistory(max = 1000) {
     }
     const before = db.prepare('SELECT COUNT(*) c FROM person_messages').get().c;
     scanState.added = ingestMessages(collected, runAt);
+    try { await refreshAiSummaries(); } catch (e) { console.error('[ai]', e.message); }
     const after = db.prepare('SELECT COUNT(*) c FROM person_messages').get().c;
     scanState.total = after;
     scanState.doneAt = new Date().toISOString();
@@ -421,6 +460,7 @@ async function runJob(manual = false) {
     }
     let crmAdded = 0;
     try { crmAdded = ingestMessages(msgs, stamps.started); } catch (e) { console.error('[crm] ingest failed', e.message); }
+    try { const ai = await refreshAiSummaries(); if (!ai.skipped) status.ai = ai; } catch (e) { console.error('[ai]', e.message); }
     save({
       last_run_at: stamps.started,
       last_run_status: status.posted ? 'ok' : 'ok-no-slack',
@@ -480,6 +520,11 @@ app.get('/api/settings', (_req, res) => {
     contactsCount,
     networkUpdatedAt: networkUpdated,
     scanning,
+    aiConfigured: !!aiKey(),
+    aiFromEnv: !!ENV_GEMINI_KEY,
+    aiModel: AI_MODEL,
+    aiStatus: aiStatus(),
+    aiCount: db.prepare("SELECT COUNT(*) c FROM people WHERE email_count > 0 AND ai_summary != ''").get().c,
   });
 });
 
@@ -490,6 +535,11 @@ app.post('/api/settings', (req, res) => {
     const u = b.slackWebhook.trim();
     if (u && !/^https:\/\/hooks\.slack\.com\/(services|workflows|triggers)\//.test(u)) return res.status(400).json({ error: 'That does not look like a Slack incoming-webhook URL.' });
     patch.slack_webhook = u;
+  }
+  if (typeof b.geminiKey === 'string') {
+    const k = b.geminiKey.trim();
+    if (k && !/^[A-Za-z0-9_\-]{20,200}$/.test(k)) return res.status(400).json({ error: 'That does not look like a Gemini API key.' });
+    kvSet('gemini_api_key', k);
   }
   if (typeof b.dailyEnabled === 'boolean') patch.daily_enabled = b.dailyEnabled;
   if (typeof b.scheduleTime === 'string' && /^\d{1,2}:\d{2}$/.test(b.scheduleTime)) patch.schedule_time = b.scheduleTime.padStart(5, '0');
@@ -588,6 +638,17 @@ app.post('/api/slack/test', async (req, res) => {
   } catch (err) { res.status(502).json({ error: err.message }); }
 });
 
+app.post('/api/ai/test', async (req, res) => {
+  const k = ((req.body && req.body.key) || '').trim() || aiKey();
+  if (!k) return res.status(400).json({ error: 'No Gemini API key saved yet.' });
+  try { await testKey(k); res.json({ ok: true, model: AI_MODEL }); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+app.post('/api/ai/refresh', async (req, res) => {
+  if (!aiKey()) return res.status(400).json({ error: 'No Gemini API key saved yet.' });
+  try { res.json(await refreshAiSummaries(!!(req.body && req.body.force))); } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 app.post('/api/run', async (_req, res) => {
   res.json(await runJob(true));
 });
@@ -600,7 +661,8 @@ function personOut(r) {
     email: emails[0] || '', emails,
     lastContact: r.last_contact_at || '', firstContact: r.first_contact_at || '',
     emailCount: r.email_count || 0, crucialCount: r.crucial_count || 0,
-    lastSubject: r.last_subject || '', topics: JSON.parse(r.topics || '[]'), summary: r.summary || '',
+    lastSubject: r.last_subject || '', topics: JSON.parse(r.topics || '[]'), summary: r.ai_summary || r.summary || '',
+    summarySource: r.ai_summary ? 'ai' : 'rules', rulesSummary: r.summary || '',
   };
 }
 
@@ -608,7 +670,7 @@ app.get('/api/network', (req, res) => {
   const q = ((req.query.q || '') + '').trim().toLowerCase();
   const like = '%' + q + '%';
   const rows = q
-    ? db.prepare(`SELECT * FROM people WHERE email_count > 0 AND (lower(name) LIKE ? OR lower(emails) LIKE ? OR lower(org) LIKE ? OR lower(title) LIKE ? OR lower(summary) LIKE ?) ORDER BY last_contact_at DESC LIMIT 200`).all(like, like, like, like, like)
+    ? db.prepare(`SELECT * FROM people WHERE email_count > 0 AND (lower(name) LIKE ? OR lower(emails) LIKE ? OR lower(org) LIKE ? OR lower(title) LIKE ? OR lower(summary) LIKE ? OR lower(ai_summary) LIKE ?) ORDER BY last_contact_at DESC LIMIT 200`).all(like, like, like, like, like, like)
     : db.prepare('SELECT * FROM people WHERE email_count > 0 ORDER BY last_contact_at DESC LIMIT 200').all();
   res.json({ contacts: rows.map(personOut) });
 });

@@ -32,6 +32,7 @@ A Gmail-connected web app with two tabs: **Inbox** (daily morning summary, optio
 | F5a | Merge a first-name-only signature into a matching full name from the same address |
 | F5b | Extract job title and company from the signature when present |
 | F5c | Rule-based relationship summary: likely relationship type, frequency, what they usually want, latest thread, open item, time since last contact |
+| F5d | Optional AI summary (Gemini key in Settings or env): only for people whose emails changed; batched; falls back to rules on error or limit |
 | F6 | Store per-message: date, subject, snippet, category, next step, crucial flag (deduped by message id) |
 | F7 | Network list: last contact, email count, crucial count, topic tags, search |
 | F8 | Contact detail: recent chats and crucial emails for reference |
@@ -39,7 +40,8 @@ A Gmail-connected web app with two tabs: **Inbox** (daily morning summary, optio
 | F10 | Dashboard requires Gmail; connect CTA otherwise |
 
 ## 4. Non-functional requirements
-- **Cost:** free — no AI, no per-email charge.
+- **Cost:** free — rules need no AI; optional Gemini free-tier key, max 3 AI requests per run.
+- **AI privacy:** without a key nothing goes to an AI; with one, only subject + first 400 characters of up to 8 recent emails per changed person.
 - **Privacy:** email text goes only to Gmail API and the user's Slack webhook.
 - **Reliability:** always-on deployment; scheduler retries until successful post; scans dedupe.
 - **Portability:** Node 24, single dependency (Express), SQLite via node:sqlite.
@@ -49,6 +51,8 @@ A Gmail-connected web app with two tabs: **Inbox** (daily morning summary, optio
 - [ ] 6 real contacts built from a 10-message mock inbox; newsletter/invoice/social senders excluded
 - [ ] One address signed by different people gives separate contacts; "Hamza" merges into "Hamza Raza"
 - [ ] Every contact shows a relationship summary
+- [ ] Invalid Gemini key is rejected in Settings; valid key writes AI summaries labelled "AI summary"
+- [ ] Free-tier limit stops the AI step without breaking the run
 - [ ] Contact detail shows recent chats and crucial emails with next steps
 - [ ] Deep scan adds history without duplicates
 - [ ] Search narrows the network list

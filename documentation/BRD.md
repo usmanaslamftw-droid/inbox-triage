@@ -17,7 +17,7 @@ From one Gmail connection: a daily, filtered morning summary (what needs action,
 - Relationships and conversation context are rebuilt automatically from email — no manual database.
 - People are identified by the name they sign with, so shared or test addresses still give separate contacts.
 - Each contact gets a short written summary of the likely relationship.
-- Free and deterministic: no AI model, no per-use cost.
+- Free to run: rules need no AI; optional AI summaries use Gemini's free tier.
 
 ## 5. Success metrics
 - Actionable emails appear in the morning summary with a next step.
@@ -28,7 +28,7 @@ From one Gmail connection: a daily, filtered morning summary (what needs action,
 - Network updates on every run; deeper history available via scan.
 
 ## 6. Constraints
-- No AI model or API keys beyond Google OAuth (read-only).
+- Works with no AI key; AI is an optional upgrade on a free key.
 - Gmail-only — no paste/upload flow.
 - Email text is only sent to the Gmail API and the user's own Slack webhook.
 - Settings and CRM data live in the app's own database.
@@ -37,7 +37,7 @@ From one Gmail connection: a daily, filtered morning summary (what needs action,
 - Sending or replying to email; deleting or archiving.
 - Calendar/CRM integrations.
 - Manual contact editing (read-mostly CRM; data is derived from email).
-- AI-powered relationship scoring.
+- AI for triage or relationship scoring (AI only writes summaries).
 
 ## 8. Risks
 | Risk | Mitigation |
@@ -47,5 +47,7 @@ From one Gmail connection: a daily, filtered morning summary (what needs action,
 | Slack webhook fails | Run records the error and retries until posted |
 | CRM misses an older contact | "Scan more of my inbox" pulls up to 1000 messages |
 | Duplicates from re-runs | Message ids are unique in storage |
+| Free AI limit runs out | AI step stops; rules summary stays; remaining people are done on later runs |
+| Email text sent to Google AI | Only when a key is added; capped excerpts; stated in Settings |
 | No signature, or an unusual one | Falls back to the sender's display name |
 | Summary guesses the relationship wrong | Worded as "looks like"; based only on that person's emails |

@@ -6,7 +6,7 @@ Mornings mean too many emails, most of which need nothing — and behind the noi
 
 | Left out | Why |
 |---|---|
-| AI model | Costs per email, needs keys, sends mail content to a third party |
+| AI by default | Optional only: rules work with no key; a free Gemini key upgrades the relationship summaries |
 | Manual contact database | The brief: "without having to manually maintain another database" |
 | Paste/upload flow | Removed — the app requires the Gmail connection |
 | Calendar/CRM linkups | Out of scope — the summary and contact list are the product |
@@ -19,6 +19,7 @@ Mornings mean too many emails, most of which need nothing — and behind the noi
 1. Fetch the newest 100 inbox messages.
 2. The newest 25 build the **morning summary** (rules-based triage → categories, due dates, next steps). Posted to Slack if a webhook is set.
 3. All 100 feed the **Network CRM**: real people (noise senders filtered out) get a contact record with last contact, email count, topic tags, recent chats, and crucial emails (action/reply items with their next step).
+4. If a Gemini key is set, people whose emails changed get an AI-written summary: up to 12 people per request, 8 recent emails each (subject + first 400 characters), max 3 requests per run. Errors and free-tier limits stop the AI step and keep the rules summary.
 
 **Deep scan.** "Scan more of my inbox" fetches up to 1000 messages in the background and ingests them the same way, so older relationships appear too.
 
@@ -28,7 +29,8 @@ Mornings mean too many emails, most of which need nothing — and behind the noi
 Run → Gmail API (100 msgs) → triage (newest 25) → morning summary → Slack webhook
                             └→ CRM ingest (all 100) → contacts + messages → SQLite
 Deep scan → Gmail API (≤1000, background) → same ingest, deduped by message id
-Server: Node + Express + node:sqlite — no AI, no keys beyond Gmail OAuth
+                            └→ (optional) Gemini API → AI relationship summaries
+Server: Node + Express + node:sqlite; AI is optional (Gemini free tier)
 ```
 
 **Storage** (`$DATA_DIR/app.db`): `settings` (Gmail tokens, Slack webhook, schedule), `contacts` (aggregated per email), `contact_messages` (each ingested message with date, subject, snippet, category, next step, crucial flag). Message ids are unique, so re-runs never duplicate.

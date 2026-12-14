@@ -126,7 +126,7 @@
         <button class="ghost" id="detail-back" type="button">← Back to list</button>
       </div>
       <p class="meta" id="detail-meta"></p>
-      <div class="summary"><div class="summary-label">Relationship</div><div id="detail-summary"></div></div>
+      <div class="summary"><div class="summary-label" id="detail-summary-label">Relationship</div><div id="detail-summary"></div></div>
       <p id="detail-topics"></p>
       <div class="detail-grid">
         <div>
@@ -239,6 +239,7 @@ async function openContact(id) {
   const c = d.contact;
   $('detail-name').textContent = c.name;
   $('detail-summary').textContent = c.summary || 'Not enough email yet to describe this relationship.';
+  $('detail-summary-label').textContent = c.summarySource === 'ai' ? 'Relationship · AI summary' : 'Relationship';
   $('detail-meta').textContent = [c.title, c.org].filter(Boolean).join(', ') + ([c.title, c.org].some(Boolean) ? ' · ' : '') + (c.emails || [c.email]).join(', ') + (c.signed ? ' · name from email sign-off' : '') + ' · last contact ' + fmtDate(c.lastContact) + ' · ' + c.emailCount + ' emails · ' + c.crucialCount + ' crucial';
   $('detail-topics').innerHTML = (c.topics || []).map(t => '<span class="tag">' + esc(t) + '</span>').join('');
   $('detail-chats').innerHTML = d.chats.length ? d.chats.map(m => `
