@@ -1,0 +1,65 @@
+From: Sarah Malik <sarah.malik@company.com>
+To: me@company.com
+Subject: Please review the Q4 deck before Friday
+
+Hi, can you please review the Q4 deck and approve it by Friday? We need your sign-off before the board meeting.
+
+Thanks,
+Sarah
+
+From: Zara Ahmed <zara@clientcorp.com>
+To: me@company.com
+Subject: Re: Project timeline
+
+Hi, quick question - when can we schedule the demo for the new dashboard? We'd like to do it this week if possible.
+
+Best,
+Zara
+
+From: no-reply@weeklydigest.com
+To: me@company.com
+Subject: Your weekly product digest
+
+Here's this week's digest of product news. You are receiving this because you subscribed. To stop receiving these emails, unsubscribe here.
+
+From: Ali Raza <ali.raza@company.com>
+To: me@company.com
+Subject: Meeting notes - Monday sync
+
+FYI, here are the meeting notes from yesterday's sync. No action needed, just sharing for reference.
+
+From: finance-noreply@company.com
+To: me@company.com
+Subject: Automated alert: Expense report pending approval
+
+This is an automated notification that your expense report #1042 is pending approval. Please approve it by end of day.
+
+From: Vendor Systems <vendor@partner.com>
+To: me@company.com
+Subject: Re: Contract renewal
+
+Thanks for the reminder. I'll get back to you once the contract is signed. Will keep you posted.
+
+From: LinkedIn <noreply@linkedin.com>
+To: me@company.com
+Subject: You have 5 new connection requests
+
+You have 5 new connection requests. Don't reply to this email. Manage your notification preferences.
+
+From: Hamza Raza <hamza.raza@company.com>
+To: me@company.com
+Subject: Team lunch this Friday
+
+Hi everyone, let me know if you can make it to the team lunch this Friday at 1pm. Just a quick RSVP.
+
+From: Aisha Khan <aisha.khan@company.com>
+To: me@company.com
+Subject: New hire onboarding
+
+Could you prepare the onboarding checklist for the new hire starting next Monday? Please share it with me by Wednesday.
+
+From: Stripe <noreply@stripe.com>
+To: me@company.com
+Subject: Your invoice for November is available
+
+Your invoice for November is now available. You can view and download it in the Stripe dashboard. Do not reply to this email.

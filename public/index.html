@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inbox triage</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Serif:ital,wght@1,500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ink: #1c1915; --ink-soft: #5c564e; --line: #e4ddd2; --paper: #f6f1ea; --card: #fffcf8;
+    --accent: #9a3412; --accent-soft: #fde7dc; --good: #3f6b4e; --warn: #9a6b12; --low: #8a4b3b;
+    --shadow: 0 1px 2px rgba(60,40,20,.05), 0 8px 24px rgba(60,40,20,.05);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { background: var(--paper); color: var(--ink); font: 15px/1.5 "IBM Plex Sans", system-ui, sans-serif; min-height: 100vh; }
+  header.app { display: flex; align-items: baseline; gap: 14px; padding: 22px 32px 18px; border-bottom: 1px solid var(--line); background: var(--card); }
+  header.app h1 { font-size: 18px; font-weight: 600; margin: 0; letter-spacing: -.01em; }
+  header.app .sub { color: var(--ink-soft); font-size: 13px; }
+  header.app .sub em { font-family: "IBM Plex Serif", serif; font-style: italic; color: var(--accent); }
+  main { max-width: 1080px; margin: 0 auto; padding: 28px 32px 80px; }
+  .steps { display: flex; gap: 22px; margin-bottom: 22px; font-size: 13px; color: var(--ink-soft); }
+  .steps span { display: flex; align-items: center; gap: 8px; }
+  .steps .n { width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; font-size: 11px; font-weight: 600; }
+  .steps .on { color: var(--ink); }
+  .steps .on .n { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .steps .done .n { background: var(--good); color: #fff; border-color: var(--good); }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
+  textarea, input[type=text], input[type=url], select { font: inherit; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; width: 100%; }
+  textarea:focus, input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color: #c2410c; }
+  textarea { resize: vertical; min-height: 300px; line-height: 1.55; }
+  label.field { display: block; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-soft); margin-bottom: 6px; }
+  .hint { color: var(--ink-soft); font-size: 12.5px; margin: 8px 0 0; }
+  .bar { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; gap: 12px; }
+  button { font: inherit; font-weight: 600; cursor: pointer; border-radius: 8px; padding: 9px 16px; border: 1px solid transparent; }
+  button.primary { background: var(--accent); color: #fff; }
+  button.primary:hover { background: #7c2d12; }
+  button.primary:disabled { background: #d6cfc6; cursor: not-allowed; }
+  button.ghost { background: transparent; border-color: var(--line); color: var(--ink); }
+  button.ghost:hover { background: #f3eee7; }
+  button.link { background: none; border: none; color: var(--ink-soft); padding: 4px 6px; font-weight: 500; font-size: 13px; }
+  button.link:hover { color: var(--accent); }
+  button.danger { background: none; border: none; color: #b9b1a6; padding: 6px; font-size: 16px; line-height: 1; }
+  button.danger:hover { color: var(--accent); }
+  .status { font-size: 13px; padding: 8px 10px; border-radius: 8px; }
+  .status.ok { background: #e5f0e8; color: var(--good); }
+  .status.err { background: var(--accent-soft); color: var(--low); }
+  .hidden { display: none; }
+
+  .summary { font-size: 13.5px; color: var(--ink-soft); margin: 0 0 14px; }
+  .summary strong { color: var(--ink); font-weight: 600; }
+  .email { display: grid; grid-template-columns: 28px 1fr 170px 120px 150px 28px; gap: 10px; align-items: start; padding: 12px 14px; border-top: 1px solid var(--line); }
+  .email:first-of-type { border-top: none; }
+  .email.off { opacity: .4; }
+  .email .who { font-weight: 600; font-size: 13.5px; }
+  .email .subj { color: var(--ink-soft); font-size: 12.5px; }
+  .email .src { grid-column: 2 / 6; font-size: 12px; color: var(--ink-soft); margin: -2px 0 2px; }
+  .email .src::before { content: "from the email: "; font-style: italic; font-family: "IBM Plex Serif", serif; }
+  .email input, .email select { padding: 7px 9px; }
+  .email .next { min-width: 0; }
+  .check { width: 18px; height: 18px; margin-top: 8px; accent-color: var(--accent); }
+  .badge { font-size: 10.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; padding: 1px 6px; border-radius: 99px; margin-left: 6px; }
+  .badge.high { background: #e5f0e8; color: var(--good); }
+  .badge.medium { background: #f8efd8; color: var(--warn); }
+  .badge.low { background: var(--accent-soft); color: var(--low); }
+  .cols { display: grid; grid-template-columns: 28px 1fr 170px 120px 150px 28px; gap: 10px; padding: 0 14px 6px; font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-soft); }
+  .empty { padding: 36px 20px; text-align: center; color: var(--ink-soft); }
+  .empty strong { display: block; color: var(--ink); margin-bottom: 4px; }
+
+  .layout { display: grid; grid-template-columns: 1fr 340px; gap: 18px; align-items: start; }
+  .preview { position: sticky; top: 18px; }
+  .preview h2 { font-size: 13px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-soft); margin: 0; padding: 14px 16px 0; }
+  .msg { margin: 12px 16px 16px; background: #1a1d21; color: #d1d2d3; border-radius: 8px; padding: 14px 16px; font: 14px/1.45 "Lato", "IBM Plex Sans", sans-serif; white-space: pre-wrap; word-break: break-word; }
+  .msg b { color: #fff; }
+  .msg i { color: #ababad; }
+  .postbox { padding: 0 16px 16px; display: flex; flex-direction: column; gap: 8px; }
+  .postbox .note { font-size: 12px; color: var(--ink-soft); margin: 0; }
+
+  .kpi { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 18px; }
+  .kpi .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 14px 16px; }
+  .kpi .num { font-size: 26px; font-weight: 600; line-height: 1.1; }
+  .kpi .lab { font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-soft); margin-top: 4px; }
+  .kpi .card.hot { border-color: var(--accent); }
+  .kpi .card.hot .num { color: var(--accent); }
+  .kpi .card.ok .num { color: var(--good); }
+
+  @media (max-width: 860px) {
+    .layout { grid-template-columns: 1fr; }
+    .email, .cols { grid-template-columns: 24px 1fr; }
+    .email .cat, .email .due, .email .next, .email .src { grid-column: 2; }
+    .cols span:nth-child(n+3) { display: none; }
+    .kpi { grid-template-columns: repeat(2, 1fr); }
+    main { padding: 18px 14px 60px; }
+    header.app { padding: 16px 14px; }
+  }
+</style>
+</head>
+<body>
+<header class="app">
+  <h1>Inbox triage</h1>
+  <div class="sub">Emails in, <em>reviewed</em> morning summary out.</div>
+</header>
+<main>
+  <div class="steps">
+    <span id="step1" class="on"><span class="n">1</span> Add emails</span>
+    <span id="step2"><span class="n">2</span> Review triage</span>
+    <span id="step3"><span class="n">3</span> Morning summary</span>
+  </div>
+
+  <section id="stage-input" class="panel" style="padding:20px">
+    <label class="field" for="emails">Emails (paste Gmail "Show original", .eml exports, or plain blocks)</label>
+    <textarea id="emails" placeholder="Paste emails here. Each should start with a From: line — Gmail → ⋮ → Show original, or export an .eml file. If you paste plain text without headers, blank lines separate emails."></textarea>
+    <div class="bar">
+      <span class="hint" id="input-hint">Nothing is uploaded. Triage runs in your browser.</span>
+      <span style="display:flex;gap:8px">
+        <button class="ghost" id="file-btn" type="button">Upload .eml / .txt</button>
+        <button class="ghost" id="sample-btn" type="button">Try a sample</button>
+        <button class="primary" id="triage-btn" type="button">Triage inbox</button>
+      </span>
+    </div>
+    <input id="file-input" type="file" accept=".eml,.txt,.mbox,.md" multiple class="hidden">
+  </section>
+
+  <section id="stage-review" class="hidden">
+    <div class="layout">
+      <div>
+        <p class="summary" id="summary"></p>
+        <div class="panel" id="list"></div>
+        <div class="bar">
+          <button class="link" id="back-btn" type="button">← Edit emails</button>
+          <button class="ghost" id="summ-btn" type="button">Build morning summary →</button>
+        </div>
+      </div>
+      <aside class="panel preview">
+        <h2>Summary preview</h2>
+        <div class="msg" id="preview"></div>
+        <div class="postbox">
+          <p class="note" id="note">The summary highlights what needs your action and suggests the next step for each. Review the list on the left first — reclassify, edit next steps, or untick anything that does not belong.</p>
+          <button class="primary" id="copy-btn" type="button" style="display:none">Copy summary</button>
+          <div id="status"></div>
+        </div>
+      </aside>
+    </div>
+  </section>
+</main>
+<script type="module">
+import { triageAll, buildMorningSummary, esc } from './triage.js';
+
+const $ = id => document.getElementById(id);
+const state = { emails: [] };
+
+function render() {
+  const included = state.emails.filter(e => e.include);
+  const needs = included.filter(e => e.needsYou && e.category !== 'noise');
+  const urgent = included.filter(e => e.urgent && e.category !== 'noise');
+  $('summary').innerHTML = state.emails.length
+    ? `<strong>${included.length}</strong> email${included.length === 1 ? '' : 's'} · <strong>${needs.length}</strong> need your action` + (urgent.length ? ` · <strong>${urgent.length}</strong> urgent` : '')
+    : '';
+  const head = `<div class="cols"><span></span><span>From / subject</span><span>Category</span><span>Due</span><span>Next step</span><span></span></div>`;
+  const rows = state.emails.map(e => `
+    <div class="email ${e.include ? '' : 'off'}" data-id="${esc(e.id)}">
+      <input class="check" type="checkbox" data-k="include" ${e.include ? 'checked' : ''} title="Include in summary">
+      <div>
+        <div class="who">${esc(e.fromName || e.fromEmail || 'Unknown')}</div>
+        <div class="subj">${esc(e.subject || '(no subject)')}</div>
+        ${e.source ? `<div class="src">${esc(e.source).slice(0, 220)}</div>` : ''}
+      </div>
+      <div class="cat">
+        <select data-k="category">
+          ${['action','reply','wait','fyi','noise'].map(c => `<option value="${c}" ${e.category === c ? 'selected' : ''}>${c}</option>`).join('')}
+        </select>
+        <span class="badge ${e.confidence}" title="How sure the tool is">${e.confidence}</span>
+      </div>
+      <input class="due" data-k="due" type="text" value="${esc(e.due)}" placeholder="e.g. Friday">
+      <input class="next" data-k="nextStep" type="text" value="${esc(e.nextStep)}" placeholder="Next step">
+      <button class="danger" data-k="remove" type="button" title="Remove">×</button>
+    </div>`).join('');
+  $('list').innerHTML = state.emails.length ? head + rows : `<div class="empty"><strong>No emails parsed.</strong>Paste emails that start with a From: line, or load the sample.</div>`;
+  renderPreview();
+}
+
+function recompute() {
+  const needs = state.emails.filter(e => e.include && e.needsYou && e.category !== 'noise');
+  const urgent = state.emails.filter(e => e.include && e.urgent && e.category !== 'noise');
+  const n = state.emails.filter(e => e.include).length;
+  $('summary').innerHTML = `<strong>${n}</strong> email${n === 1 ? '' : 's'} · <strong>${needs.length}</strong> need your action` + (urgent.length ? ` · <strong>${urgent.length}</strong> urgent` : '');
+  renderPreview();
+}
+
+function renderPreview() {
+  const included = state.emails.filter(e => e.include);
+  const s = buildMorningSummary(included);
+  $('preview').innerHTML = esc(s.text)
+    .replace(/\*([^*\n]+)\*/g, '<b>$1</b>')
+    .replace(/_([^_\n]+)_/g, '<i>$1</i>');
+  $('copy-btn').style.display = included.length ? 'block' : 'none';
+}
+
+function setStage(review) {
+  $('stage-input').classList.toggle('hidden', review);
+  $('stage-review').classList.toggle('hidden', !review);
+  $('step1').className = review ? 'done' : 'on';
+  $('step2').className = review ? 'on' : '';
+  $('step3').className = review ? '' : '';
+}
+
+$('triage-btn').onclick = () => {
+  const raw = $('emails').value.trim();
+  if (raw.length < 30) { $('input-hint').textContent = 'Paste at least one email first — a few lines is enough.'; return; }
+  state.emails = triageAll(raw);
+  if (!state.emails.length) { $('input-hint').textContent = 'No emails found. Look for lines starting with From:.'; return; }
+  setStage(true);
+  render();
+};
+
+$('sample-btn').onclick = async () => {
+  $('emails').value = await (await fetch('sample.txt')).text();
+};
+
+$('file-btn').onclick = () => $('file-input').click();
+$('file-input').addEventListener('change', async e => {
+  const files = [...e.target.files];
+  if (!files.length) return;
+  let text = '';
+  for (const f of files) text += '\n' + await f.text();
+  $('emails').value = ($('emails').value ? $('emails').value + '\n' : '') + text;
+  $('input-hint').textContent = 'Added ' + files.length + ' file' + (files.length === 1 ? '' : 's') + '. Click "Triage inbox" to continue.';
+  e.target.value = '';
+});
+
+$('back-btn').onclick = () => setStage(false);
+
+$('summ-btn').onclick = () => {
+  if (!state.emails.some(e => e.include)) { $('status').className = 'status err'; $('status').textContent = 'Every email is unticked — tick at least one.'; return; }
+  $('step2').className = 'done';
+  $('step3').className = 'on';
+  $('status').className = 'status ok';
+  $('status').textContent = 'Morning summary is ready. Copy it anywhere — email, Slack, a note.';
+};
+
+$('copy-btn').onclick = async () => {
+  const s = buildMorningSummary(state.emails.filter(e => e.include));
+  try {
+    await navigator.clipboard.writeText(s.text);
+    $('status').className = 'status ok';
+    $('status').textContent = 'Copied to clipboard.';
+  } catch {
+    $('status').className = 'status err';
+    $('status').textContent = 'Could not copy — select the preview text and copy manually.';
+  }
+};
+
+$('list').addEventListener('input', e => {
+  const row = e.target.closest('.email'); if (!row) return;
+  const em = state.emails.find(x => x.id === row.dataset.id); if (!em) return;
+  const k = e.target.dataset.k;
+  if (k === 'include') em.include = e.target.checked;
+  else if (k) em[k] = e.target.value;
+  if (k === 'include') row.classList.toggle('off', !em.include);
+  if (k === 'category') em.needsYou = (em.category === 'action' || em.category === 'reply') && (em.confidence === 'high' || em.urgent);
+  recompute();
+});
+$('list').addEventListener('click', e => {
+  if (e.target.dataset.k !== 'remove') return;
+  state.emails = state.emails.filter(x => x.id !== e.target.closest('.email').dataset.id);
+  render();
+});
+</script>
+</body>
+</html>
