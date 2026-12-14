@@ -17,7 +17,7 @@ const DUE_RE = new RegExp(
 const URGENT_RE = /\b(asap|urgent|as soon as possible|today|eod|end of (?:the\s+)?day|immediately|right away|deadline|by\s+(?:tomorrow|friday|monday|end of (?:the\s+)?(?:day|week)))\b/i;
 
 // Senders that almost never need a person: automated systems and mailing lists.
-const NOISE_SENDER_RE = /^(?:no-?reply|no-?replies|noreply|donotreply|do-not-reply|mailer-?daemon|postmaster|notifications|newsletter|automated|automation|calendar|invitations?|slackbot|github|atlassian|zendesk|salesforce|okta|aws-?alerts|statuspage)/i;
+const NOISE_SENDER_RE = /^(?:[\w.+-]*[-_.])?(?:no-?reply|no-?replies|noreply|donotreply|do-not-reply|mailer-?daemon|postmaster|notifications|newsletter|automated|automation|calendar|invitations?|slackbot|github|atlassian|zendesk|salesforce|okta|aws-?alerts|statuspage)/i;
 const NOISE_BODY_RE = /\b(?:unsubscribe|you are (?:now )?subscribed|this is an automated (?:message|email)|do not reply to this email|don'?t reply to this (?:email|message)|you are receiving this because|to stop receiving|manage your (?:email|notification) preferences)\b/i;
 const NOISE_SUBJ_RE = /\b(?:newsletter|weekly digest|monthly digest|promotions?|sale(?:s)? alert|you'?re invited|invitation to|calendar invite|event reminder|receipt|invoice available|your (?:order|bill|statement))\b/i;
 

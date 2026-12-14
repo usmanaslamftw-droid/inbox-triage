@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { triageAll, buildMorningSummary } from './public/triage.js';
+import { extractSignature, excerptOf, personKey, relationshipSummary } from './lib/people.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // $DATA_DIR is the durable writable location on the platform; fall back to a
@@ -87,6 +88,42 @@ db.exec(`CREATE TABLE IF NOT EXISTS contact_messages (
 )`);
 db.exec('CREATE INDEX IF NOT EXISTS idx_contact_messages_contact ON contact_messages(contact_id)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_contact_messages_date ON contact_messages(date)');
+// People are keyed by the name they sign with (falling back to the sender).
+// The older email-keyed contacts tables above are left in place but unused.
+db.exec(`CREATE TABLE IF NOT EXISTS people (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  key TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL DEFAULT '',
+  signed INTEGER DEFAULT 0,
+  title TEXT DEFAULT '',
+  org TEXT DEFAULT '',
+  emails TEXT DEFAULT '[]',
+  first_contact_at TEXT DEFAULT '',
+  last_contact_at TEXT DEFAULT '',
+  email_count INTEGER DEFAULT 0,
+  crucial_count INTEGER DEFAULT 0,
+  topics TEXT DEFAULT '[]',
+  last_subject TEXT DEFAULT '',
+  summary TEXT DEFAULT '',
+  updated_at TEXT DEFAULT ''
+)`);
+db.exec(`CREATE TABLE IF NOT EXISTS person_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  person_id INTEGER NOT NULL REFERENCES people(id),
+  gmail_msg_id TEXT NOT NULL UNIQUE,
+  from_email TEXT DEFAULT '',
+  signed_name TEXT DEFAULT '',
+  date TEXT DEFAULT '',
+  subject TEXT DEFAULT '',
+  snippet TEXT DEFAULT '',
+  excerpt TEXT DEFAULT '',
+  category TEXT DEFAULT '',
+  next_step TEXT DEFAULT '',
+  crucial INTEGER DEFAULT 0,
+  urgent INTEGER DEFAULT 0,
+  ingested_at TEXT DEFAULT ''
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_person_messages_person ON person_messages(person_id)');
 
 const getRow = () => db.prepare('SELECT * FROM settings WHERE id = 1').get() || {};
 const save = (patch) => {
@@ -198,12 +235,13 @@ function parseContact(from) {
   const angle = from.match(/<([^>]+)>/);
   const email = (angle ? angle[1] : from.trim()).toLowerCase().replace(/^mailto:/, '');
   let name = from.replace(/<[^>]+>/, '').trim().replace(/^["']|["']$/g, '').trim();
-  if (!name) name = email.split('@')[0].replace(/[._-]+/g, ' ');
+  const hasName = !!name && !name.includes('@');
+  if (!hasName) name = email.split('@')[0].replace(/[._-]+/g, ' ');
   name = name.replace(/\b\w/g, c => c.toUpperCase());
-  return { email, name: name.slice(0, 80) };
+  return { email, name: name.slice(0, 80), hasName };
 }
 
-const STOPWORDS = new Set('the,to,and,for,of,a,in,on,at,by,with,from,as,is,are,be,been,was,were,this,that,these,those,it,its,you,your,we,our,us,they,their,them,he,she,his,her,i,me,my,have,has,had,will,would,can,could,should,do,does,did,not,no,or,so,if,but,please,re,hi,hello,dear,thanks,thank,regards,reply,re,fw,fwd,meeting,update,email,emails,see,get,let,know,good,great,new,week,tomorrow,today,etc,just,one,time,day,work,going,morning,afternoon,night'.split(','));
+const STOPWORDS = new Set("the,to,and,for,of,a,in,on,at,by,with,from,as,is,are,be,been,was,were,this,that,these,those,it,its,you,your,we,our,us,they,their,them,he,she,his,her,i,me,my,have,has,had,will,would,can,could,should,do,does,did,not,no,or,so,if,but,please,re,hi,hello,dear,thanks,thank,regards,reply,re,fw,fwd,meeting,update,email,emails,see,get,let,know,good,great,new,week,tomorrow,today,etc,just,one,time,day,work,going,morning,afternoon,night,i'm,i've,we're,it's,about,what,how,out,any,all,also,need,want,via,here".split(","));
 function topicsFor(subjects) {
   const counts = {};
   for (const s of subjects) {
@@ -216,40 +254,76 @@ function topicsFor(subjects) {
 }
 
 // ---- CRM ingest ----
+// A person is identified by the name signed at the bottom of the email. With
+// no sign-off, the sender's display name (or address) is used instead.
+function identify(msg) {
+  const c = parseContact(msg.from);
+  const sig = extractSignature(msg.body);
+  let name = sig ? sig.name : c.name;
+  // "Sarah" signed by "Sarah Malik <...>" keeps the fuller name.
+  if (sig && !sig.name.includes(' ') && c.hasName && c.name.toLowerCase().startsWith(sig.name.toLowerCase() + ' ')) name = c.name;
+  // A first name alone joins the one person with that first name who wrote from the same address.
+  if (sig && !name.includes(' ')) {
+    const like = db.prepare(`SELECT name FROM people WHERE lower(name) LIKE ? AND emails LIKE ?`).all(name.toLowerCase() + ' %', '%"' + c.email + '"%');
+    if (like.length === 1) name = like[0].name;
+  }
+  const key = (sig || c.hasName) ? personKey(name, c.email) : personKey('', c.email);
+  return { key, name, email: c.email, signed: sig ? 1 : 0, signedName: sig ? sig.name : '', title: sig ? sig.title : '', org: sig ? sig.org : '' };
+}
+
 function ingestMessages(msgs, runAt) {
-  const insContact = db.prepare(`INSERT INTO contacts (email, name, first_seen_at, updated_at) VALUES (?, ?, ?, ?)
-    ON CONFLICT(email) DO UPDATE SET name = excluded.name, updated_at = excluded.updated_at`);
-  const getContact = db.prepare('SELECT id FROM contacts WHERE email = ?');
-  const insMsg = db.prepare(`INSERT OR IGNORE INTO contact_messages (contact_id, gmail_msg_id, date, subject, snippet, category, next_step, crucial, ingested_at) VALUES (?,?,?,?,?,?,?,?,?)`);
+  const upsert = db.prepare(`INSERT INTO people (key, name, signed, title, org, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(key) DO UPDATE SET
+      name = CASE WHEN excluded.signed >= people.signed AND length(excluded.name) >= length(people.name) THEN excluded.name ELSE people.name END,
+      signed = MAX(people.signed, excluded.signed),
+      title = COALESCE(NULLIF(excluded.title, ''), people.title),
+      org = COALESCE(NULLIF(excluded.org, ''), people.org),
+      updated_at = excluded.updated_at`);
+  const getPerson = db.prepare('SELECT id FROM people WHERE key = ?');
+  const insMsg = db.prepare(`INSERT OR IGNORE INTO person_messages (person_id, gmail_msg_id, from_email, signed_name, date, subject, snippet, excerpt, category, next_step, crucial, urgent, ingested_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`);
   let added = 0;
   for (const msg of msgs) {
     if (!msg.from) continue;
-    const c = parseContact(msg.from);
-    const parsed = triageAll(msgText(msg));
-    const t = parsed[0];
+    const t = triageAll(msgText(msg))[0];
     if (!t || t.category === 'noise') continue;
-    insContact.run(c.email, c.name, runAt, runAt);
-    const contactId = getContact.get(c.email).id;
-    const res = insMsg.run(contactId, msg.id, isoDate(msg.date, runAt), msg.subject.slice(0, 300), msg.snippet, t.category, t.nextStep, (t.needsYou && t.category !== 'noise') ? 1 : 0, runAt);
+    const who = identify(msg);
+    upsert.run(who.key, who.name, who.signed, who.title, who.org, runAt);
+    const personId = getPerson.get(who.key).id;
+    db.prepare(`UPDATE people SET emails = json_insert(emails, '$[#]', ?) WHERE id = ? AND NOT EXISTS (SELECT 1 FROM json_each(people.emails) WHERE value = ?)`).run(who.email, personId, who.email);
+    const res = insMsg.run(personId, msg.id, who.email, who.signedName, isoDate(msg.date, runAt), msg.subject.slice(0, 300), msg.snippet,
+      excerptOf(msg.body), t.category, t.nextStep, t.needsYou ? 1 : 0, t.urgent ? 1 : 0, runAt);
     if (res.changes > 0) added++;
   }
-  refreshContacts(runAt);
+  refreshPeople(runAt);
   return added;
 }
 
-function refreshContacts(runAt) {
-  const upd = db.prepare(`UPDATE contacts SET
-    last_contact_at = (SELECT MAX(date) FROM contact_messages WHERE contact_id = contacts.id),
-    email_count = (SELECT COUNT(*) FROM contact_messages WHERE contact_id = contacts.id),
-    crucial_count = (SELECT COUNT(*) FROM contact_messages WHERE contact_id = contacts.id AND crucial = 1),
-    last_subject = (SELECT subject FROM contact_messages WHERE contact_id = contacts.id ORDER BY date DESC LIMIT 1),
-    topics = ?, updated_at = ? WHERE id = ?`);
-  const subjRows = db.prepare('SELECT subject, snippet FROM contact_messages WHERE contact_id = ? ORDER BY date DESC LIMIT 60');
-  const contacts = db.prepare('SELECT id FROM contacts').all();
-  for (const c of contacts) {
-    const rows = subjRows.all(c.id);
-    const topics = topicsFor(rows.map(r => r.subject + ' ' + r.snippet));
-    upd.run(JSON.stringify(topics), runAt, c.id);
+function refreshPeople(runAt) {
+  const ownEmail = getRow().gmail_email || '';
+  const msgsOf = db.prepare('SELECT * FROM person_messages WHERE person_id = ? ORDER BY date DESC LIMIT 60');
+  const agg = db.prepare('SELECT COUNT(*) n, SUM(crucial) c, MIN(date) first FROM person_messages WHERE person_id = ?');
+  // Fold "Hamza" into "Hamza Raza" when exactly one full name matches and they share an address,
+  // whichever email arrived first.
+  const people = db.prepare('SELECT id, name, emails FROM people').all();
+  for (const p of people) {
+    if (p.name.includes(' ')) continue;
+    const mine = JSON.parse(p.emails || '[]');
+    const full = people.filter(o => o.id !== p.id && o.name.toLowerCase().startsWith(p.name.toLowerCase() + ' ')
+      && JSON.parse(o.emails || '[]').some(e => mine.includes(e)));
+    if (full.length !== 1) continue;
+    db.prepare('UPDATE person_messages SET person_id = ? WHERE person_id = ?').run(full[0].id, p.id);
+    db.prepare(`UPDATE people SET email_count = 0, crucial_count = 0 WHERE id = ?`).run(p.id);
+  }
+  const upd = db.prepare(`UPDATE people SET emails = ?, first_contact_at = ?, last_contact_at = ?, email_count = ?, crucial_count = ?,
+    topics = ?, last_subject = ?, summary = ?, updated_at = ? WHERE id = ?`);
+  for (const p of db.prepare('SELECT * FROM people').all()) {
+    const msgs = msgsOf.all(p.id);
+    if (!msgs.length) continue;
+    const a = agg.get(p.id);
+    const emails = [...new Set(msgs.map(m => m.from_email).filter(Boolean))];
+    const topics = topicsFor(msgs.map(m => m.subject + ' ' + m.excerpt));
+    const summary = relationshipSummary({ name: p.name, title: p.title, org: p.org, emails }, msgs, { ownEmail });
+    upd.run(JSON.stringify(emails), a.first || '', msgs[0].date, a.n, a.c || 0, JSON.stringify(topics), msgs[0].subject, summary, runAt, p.id);
   }
 }
 
@@ -288,9 +362,9 @@ async function scanHistory(max = 1000) {
       pageToken = d.nextPageToken || '';
       if (!pageToken) break;
     }
-    const before = db.prepare('SELECT COUNT(*) c FROM contact_messages').get().c;
+    const before = db.prepare('SELECT COUNT(*) c FROM person_messages').get().c;
     scanState.added = ingestMessages(collected, runAt);
-    const after = db.prepare('SELECT COUNT(*) c FROM contact_messages').get().c;
+    const after = db.prepare('SELECT COUNT(*) c FROM person_messages').get().c;
     scanState.total = after;
     scanState.doneAt = new Date().toISOString();
   } catch (err) {
@@ -384,8 +458,8 @@ app.get('/healthz', (_req, res) => res.send('ok'));
 
 app.get('/api/settings', (_req, res) => {
   const row = getRow();
-  const contactsCount = db.prepare('SELECT COUNT(*) c FROM contacts').get().c;
-  const networkUpdated = db.prepare('SELECT MAX(updated_at) m FROM contacts').get().m || '';
+  const contactsCount = db.prepare('SELECT COUNT(*) c FROM people WHERE email_count > 0').get().c;
+  const networkUpdated = db.prepare('SELECT MAX(updated_at) m FROM people').get().m || '';
   const scanning = scanState && scanState.running;
   res.json({
     gmailClientId: row.client_id || '',
@@ -519,26 +593,24 @@ app.post('/api/run', async (_req, res) => {
 });
 
 // ---- Network (Personal CRM) ----
+function personOut(r) {
+  const emails = JSON.parse(r.emails || '[]');
+  return {
+    id: r.id, name: r.name, signed: !!r.signed, title: r.title || '', org: r.org || '',
+    email: emails[0] || '', emails,
+    lastContact: r.last_contact_at || '', firstContact: r.first_contact_at || '',
+    emailCount: r.email_count || 0, crucialCount: r.crucial_count || 0,
+    lastSubject: r.last_subject || '', topics: JSON.parse(r.topics || '[]'), summary: r.summary || '',
+  };
+}
+
 app.get('/api/network', (req, res) => {
   const q = ((req.query.q || '') + '').trim().toLowerCase();
-  let rows;
-  if (q) {
-    rows = db.prepare(`SELECT * FROM contacts WHERE email LIKE ? OR name LIKE ? ORDER BY last_contact_at DESC LIMIT 100`).all('%' + q + '%', '%' + q + '%');
-  } else {
-    rows = db.prepare('SELECT * FROM contacts ORDER BY last_contact_at DESC LIMIT 100').all();
-  }
-  res.json({
-    contacts: rows.map(r => ({
-      id: r.id,
-      name: r.name,
-      email: r.email,
-      lastContact: r.last_contact_at || '',
-      emailCount: r.email_count || 0,
-      crucialCount: r.crucial_count || 0,
-      lastSubject: r.last_subject || '',
-      topics: JSON.parse(r.topics || '[]'),
-    })),
-  });
+  const like = '%' + q + '%';
+  const rows = q
+    ? db.prepare(`SELECT * FROM people WHERE email_count > 0 AND (lower(name) LIKE ? OR lower(emails) LIKE ? OR lower(org) LIKE ? OR lower(title) LIKE ? OR lower(summary) LIKE ?) ORDER BY last_contact_at DESC LIMIT 200`).all(like, like, like, like, like)
+    : db.prepare('SELECT * FROM people WHERE email_count > 0 ORDER BY last_contact_at DESC LIMIT 200').all();
+  res.json({ contacts: rows.map(personOut) });
 });
 
 app.get('/api/network/status', (_req, res) => {
@@ -547,26 +619,12 @@ app.get('/api/network/status', (_req, res) => {
 
 app.get('/api/network/:id', (req, res) => {
   const id = Number(req.params.id);
-  if (!Number.isFinite(id)) return res.status(400).json({ error: 'Bad contact id' });
-  const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(id);
-  if (!contact) return res.status(404).json({ error: 'Contact not found' });
-  const chats = db.prepare('SELECT date, subject, snippet FROM contact_messages WHERE contact_id = ? ORDER BY date DESC LIMIT 5').all(id);
-  const crucial = db.prepare('SELECT date, subject, snippet, category, next_step FROM contact_messages WHERE contact_id = ? AND crucial = 1 ORDER BY date DESC LIMIT 10').all(id);
-  res.json({
-    contact: {
-      id: contact.id,
-      name: contact.name,
-      email: contact.email,
-      lastContact: contact.last_contact_at || '',
-      firstSeen: contact.first_seen_at || '',
-      emailCount: contact.email_count || 0,
-      crucialCount: contact.crucial_count || 0,
-      lastSubject: contact.last_subject || '',
-      topics: JSON.parse(contact.topics || '[]'),
-    },
-    chats,
-    crucial,
-  });
+  if (!Number.isInteger(id)) return res.status(400).json({ error: 'Bad contact id' });
+  const person = db.prepare('SELECT * FROM people WHERE id = ?').get(id);
+  if (!person) return res.status(404).json({ error: 'Contact not found' });
+  const chats = db.prepare('SELECT date, subject, snippet, excerpt, from_email, signed_name FROM person_messages WHERE person_id = ? ORDER BY date DESC LIMIT 5').all(id);
+  const crucial = db.prepare('SELECT date, subject, snippet, excerpt, category, next_step FROM person_messages WHERE person_id = ? AND crucial = 1 ORDER BY date DESC LIMIT 10').all(id);
+  res.json({ contact: personOut(person), chats, crucial });
 });
 
 app.post('/api/network/scan', async (req, res) => {

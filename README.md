@@ -7,7 +7,7 @@ Two jobs from one Gmail connection: **morning inbox filtering** and a **relation
 ## What it does
 
 - **Inbox tab** — the latest morning summary: which emails need your action, with a next step each. Posted to Slack daily on a schedule if you set one.
-- **Network tab** — every real person in your inbox (newsletters and automated senders are filtered out), with last contact, email count, topic tags, recent chats, and the crucial emails for reference.
+- **Network tab** — every real person in your inbox (newsletters and automated senders are filtered out). People are grouped by the name they sign with at the bottom of the email ("Thanks, Sarah Malik"), falling back to the sender name, so one address used by several people still gives separate contacts. Each person gets a short written summary of the likely relationship, plus last contact, email count, topic tags, recent chats, and the crucial emails for reference.
 - **Scan more of my inbox** — pulls deeper history (up to 1000 messages) so older relationships show up too.
 - Both views update automatically every time the inbox is fetched (daily run or "Run now").
 
@@ -36,6 +36,7 @@ The app needs to stay awake for the daily schedule; the Argus deployment runs al
 |---|---|
 | `server.js` | Express server: Gmail OAuth + fetch, triage, CRM ingest, Slack relay, daily scheduler, SQLite storage |
 | `public/triage.js` | Rules-based email classification and summary builder (shared by server) |
+| `lib/people.js` | Sign-off name/title/company extraction and the rule-based relationship summary |
 | `public/index.html` | Dashboard: Inbox tab and Network (CRM) tab |
 | `public/settings.html` + `settings.js` | Settings: Gmail, Slack, schedule |
 
