@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inbox triage — settings</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Serif:ital,wght@1,500&display=swap" rel="stylesheet">
+<style>
+  :root { --ink:#1c1915; --ink-soft:#5c564e; --line:#e4ddd2; --paper:#f6f1ea; --card:#fffcf8; --accent:#9a3412; --accent-soft:#fde7dc; --good:#3f6b4e; --warn:#9a6b12; --shadow:0 1px 2px rgba(60,40,20,.05), 0 8px 24px rgba(60,40,20,.05); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { background: var(--paper); color: var(--ink); font: 15px/1.5 "IBM Plex Sans", system-ui, sans-serif; }
+  header.app { display: flex; align-items: baseline; gap: 14px; padding: 22px 32px 18px; border-bottom: 1px solid var(--line); background: var(--card); }
+  header.app h1 { font-size: 18px; font-weight: 600; margin: 0; }
+  header.app .sub { color: var(--ink-soft); font-size: 13px; }
+  header.app a { margin-left: auto; font-size: 13px; font-weight: 600; color: var(--ink-soft); text-decoration: none; }
+  header.app a:hover { color: var(--accent); }
+  main { max-width: 760px; margin: 0 auto; padding: 26px 20px 80px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 20px; margin-bottom: 16px; }
+  .card h2 { margin: 0 0 4px; font-size: 15px; font-weight: 600; }
+  .card .desc { margin: 0 0 14px; font-size: 13px; color: var(--ink-soft); }
+  label.field { display: block; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-soft); margin: 12px 0 6px; }
+  input[type=text], input[type=url], input[type=time], select { font: inherit; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; width: 100%; }
+  input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color: #c2410c; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .row input[type=time] { width: 110px; }
+  .row select { width: 220px; }
+  .row button { flex: 0 0 auto; }
+  button { font: inherit; font-weight: 600; cursor: pointer; border-radius: 8px; padding: 9px 16px; border: 1px solid transparent; }
+  button.primary { background: var(--accent); color: #fff; }
+  button.primary:hover { background: #7c2d12; }
+  button.primary:disabled { background: #d6cfc6; cursor: not-allowed; }
+  button.ghost { background: transparent; border-color: var(--line); color: var(--ink); }
+  button.ghost:hover { background: #f3eee7; }
+  .status { font-size: 13px; padding: 8px 10px; border-radius: 8px; margin-top: 10px; display: none; }
+  .status.ok { display: block; background: #e5f0e8; color: var(--good); }
+  .status.err { display: block; background: var(--accent-soft); color: #8a4b3b; }
+  .pill { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 10px; border-radius: 99px; margin-top: 8px; }
+  .pill.ok { background: #e5f0e8; color: var(--good); }
+  .pill.off { background: #efe9df; color: var(--ink-soft); }
+  .meta { font-size: 12.5px; color: var(--ink-soft); margin-top: 10px; }
+  pre.sum { background: #1a1d21; color: #d1d2d3; border-radius: 8px; padding: 12px 14px; white-space: pre-wrap; font: 13px/1.5 "IBM Plex Sans", monospace; margin-top: 10px; max-height: 300px; overflow: auto; }
+  details summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--ink-soft); margin-top: 8px; }
+  details[open] summary { color: var(--ink); }
+  ol { font-size: 13px; line-height: 1.7; padding-left: 18px; color: var(--ink-soft); }
+  code { background: #f3eee7; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+</style>
+</head>
+<body>
+<header class="app">
+  <h1>Inbox triage</h1>
+  <div class="sub">Settings — automatic morning summary</div>
+  <a href="/">← Back to the app</a>
+</header>
+<main>
+  <div class="card">
+    <h2>Gmail</h2>
+    <p class="desc">The app reads your inbox with a read-only Gmail connection. Connect once and it keeps working in the background.</p>
+    <label class="field" for="client-id">Google OAuth Client ID (Web client)</label>
+    <input id="client-id" type="text" placeholder="1234567890-xxxxxxxx.apps.googleusercontent.com" autocomplete="off" spellcheck="false">
+    <div class="row" style="margin-top:12px">
+      <button class="primary" id="connect-btn" type="button">Connect Gmail</button>
+      <button class="ghost" id="disconnect-btn" type="button" style="display:none">Disconnect</button>
+      <span id="gmail-pill"></span>
+    </div>
+    <p class="meta" id="gmail-meta"></p>
+    <details>
+      <summary>How to get a Client ID (one-time, ~3 minutes)</summary>
+      <ol>
+        <li>Open <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer">Google Cloud Console → APIs &amp; Services → Credentials</a>.</li>
+        <li>Enable the Gmail API: <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com" target="_blank" rel="noreferrer">Library → Gmail API → Enable</a>.</li>
+        <li><b>Create Credentials → OAuth client ID</b>, type <b>Web application</b>.</li>
+        <li><b>Authorized JavaScript origins</b>: add <code>https://inbox-triage-summary.apps.argus.hermessi.com</code> and <code>http://localhost:8080</code>.</li>
+        <li><b>Authorized redirect URIs</b>: add <code>https://inbox-triage-summary.apps.argus.hermessi.com/oauth2callback</code> and <code>http://localhost:8080/oauth2callback</code>.</li>
+        <li>Copy the <b>Client ID</b> (ends in <code>.apps.googleusercontent.com</code>) and paste it above. The secret is never needed.</li>
+      </ol>
+    </details>
+  </div>
+
+  <div class="card">
+    <h2>Slack</h2>
+    <p class="desc">The morning summary is posted to this incoming webhook.</p>
+    <label class="field" for="slack-url">Slack incoming webhook URL</label>
+    <input id="slack-url" type="url" placeholder="https://hooks.slack.com/services/T…/B…/…" autocomplete="off" spellcheck="false">
+    <div class="row" style="margin-top:12px">
+      <button class="primary" id="save-slack-btn" type="button">Save webhook</button>
+      <button class="ghost" id="test-slack-btn" type="button">Send test message</button>
+      <span id="slack-pill"></span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Schedule</h2>
+    <p class="desc">Runs automatically every day at the time you choose and posts the morning summary to Slack.</p>
+    <label class="field" for="daily-toggle">Daily automatic report</label>
+    <div class="row">
+      <input id="daily-toggle" type="checkbox" style="width:auto;height:18px;accent-color:var(--accent)">
+      <span>Enabled</span>
+    </div>
+    <label class="field" for="schedule-time">Time</label>
+    <div class="row">
+      <input id="schedule-time" type="time" value="08:00">
+      <select id="timezone"></select>
+    </div>
+    <div class="row" style="margin-top:16px">
+      <button class="primary" id="save-sched-btn" type="button">Save schedule</button>
+      <button class="ghost" id="run-now-btn" type="button">Run now (fetch + post)</button>
+    </div>
+    <p class="meta" id="sched-meta"></p>
+    <div id="last-summary-wrap" style="display:none">
+      <label class="field">Last report</label>
+      <pre class="sum" id="last-summary"></pre>
+    </div>
+  </div>
+
+  <div id="status"></div>
+</main>
+<script type="module" src="./settings.js"></script>
+</body>
+</html>

@@ -1,0 +1,112 @@
+const $ = id => document.getElementById(id);
+
+const ZONES = ['Asia/Karachi', 'Asia/Dubai', 'Asia/Riyadh', 'Asia/Kolkata', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'Australia/Sydney', 'UTC'];
+
+function setStatus(msg, ok) {
+  const box = $('status');
+  box.className = ok ? 'status ok' : 'status err';
+  box.textContent = msg;
+}
+function pill(el, ok, text) {
+  el.innerHTML = `<span class="pill ${ok ? 'ok' : 'off'}">${text}</span>`;
+}
+
+function loadZones(current) {
+  const sel = $('timezone');
+  sel.innerHTML = ZONES.map(z => `<option value="${z}" ${z === current ? 'selected' : ''}>${z}</option>`).join('');
+}
+
+async function refresh() {
+  try {
+    const s = await (await fetch('/api/settings')).json();
+    if (!s.gmailClientId) $('client-id').value = '';
+    else if (!$('client-id').value) $('client-id').value = s.gmailClientId;
+    $('connect-btn').style.display = s.gmailConnected ? 'none' : '';
+    $('disconnect-btn').style.display = s.gmailConnected ? '' : 'none';
+    $('gmail-meta').textContent = s.gmailConnected
+      ? `Connected as ${s.gmailEmail || 'your Google account'}. The app can read your inbox automatically.`
+      : 'Not connected. Paste a Client ID and connect.';
+    pill($('gmail-pill'), s.gmailConnected, s.gmailConnected ? 'Connected' : 'Not connected');
+    $('slack-url').value = s.slackConfigured ? s.slackMasked : '';
+    $('slack-url').dataset.configured = s.slackConfigured ? '1' : '';
+    pill($('slack-pill'), s.slackConfigured, s.slackConfigured ? 'Configured' : 'Not set');
+    $('daily-toggle').checked = s.dailyEnabled;
+    $('schedule-time').value = s.scheduleTime;
+    loadZones(s.timezone);
+    $('sched-meta').textContent = s.lastRunAt
+      ? `Last run: ${new Date(s.lastRunAt).toLocaleString()} · ${s.lastRunEmails} emails, ${s.lastRunNeeds} need action · status: ${s.lastRunStatus}`
+      : 'No run yet.';
+    if (s.lastSummary) {
+      $('last-summary-wrap').style.display = '';
+      $('last-summary').textContent = s.lastSummary;
+    }
+  } catch (e) {
+    setStatus('Could not load settings: ' + e.message, false);
+  }
+}
+
+$('connect-btn').onclick = async () => {
+  const clientId = $('client-id').value.trim();
+  if (!/^\d+-[\w.-]+\.apps\.googleusercontent\.com$/.test(clientId)) {
+    setStatus('That does not look like a Google OAuth Client ID (should end with .apps.googleusercontent.com).', false);
+    return;
+  }
+  try {
+    const r = await fetch('/api/gmail/auth-url', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ clientId }) });
+    const d = await r.json();
+    if (!r.ok || !d.url) { setStatus(d.error || 'Could not start Google sign-in.', false); return; }
+    window.location.href = d.url;
+  } catch (e) { setStatus(e.message, false); }
+};
+
+$('disconnect-btn').onclick = async () => {
+  await fetch('/api/gmail/disconnect', { method: 'POST' });
+  await refresh();
+  setStatus('Gmail disconnected.', true);
+};
+
+$('save-slack-btn').onclick = async () => {
+  const url = $('slack-url').value.trim();
+  const r = await fetch('/api/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ slackWebhook: url }) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { setStatus(d.error || 'Could not save.', false); return; }
+  await refresh();
+  setStatus('Slack webhook saved.', true);
+};
+
+$('test-slack-btn').onclick = async () => {
+  const url = $('slack-url').dataset.configured === '1' && !$('slack-url').value.includes('…')
+    ? undefined
+    : ($('slack-url').value.startsWith('https://hooks.slack.com/') ? $('slack-url').value.trim() : undefined);
+  const r = await fetch('/api/slack/test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url }) });
+  const d = await r.json().catch(() => ({}));
+  setStatus(d.ok ? 'Test message sent to Slack. Check your channel.' : d.error || 'Test failed.', !!d.ok);
+};
+
+$('save-sched-btn').onclick = async () => {
+  const r = await fetch('/api/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ dailyEnabled: $('daily-toggle').checked, scheduleTime: $('schedule-time').value, timezone: $('timezone').value }) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { setStatus(d.error || 'Could not save schedule.', false); return; }
+  await refresh();
+  setStatus('Schedule saved. The report will post automatically at ' + $('schedule-time').value + ' ' + $('timezone').value + '.', true);
+};
+
+$('run-now-btn').onclick = async () => {
+  $('run-now-btn').disabled = true;
+  $('run-now-btn').textContent = 'Running…';
+  try {
+    const r = await fetch('/api/run', { method: 'POST' });
+    const d = await r.json();
+    if (d.ok) setStatus(`Ran: ${d.emails} emails, ${d.needs} need action${d.posted ? ' · posted to Slack' : ' · no Slack webhook set — summary saved below'}.`, true);
+    else setStatus('Run failed: ' + d.error, false);
+  } catch (e) { setStatus(e.message, false); } finally {
+    $('run-now-btn').disabled = false;
+    $('run-now-btn').textContent = 'Run now (fetch + post)';
+    await refresh();
+  }
+};
+
+const params = new URLSearchParams(location.search);
+if (params.get('connected')) { refresh().then(() => setStatus('Gmail connected!', true)); }
+else if (params.get('err')) { refresh().then(() => setStatus('Connection failed: ' + params.get('err'), false)); }
+else refresh();

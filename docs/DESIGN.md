@@ -15,9 +15,11 @@ The brief said "lightweight process", so it does one job: email text in, a revie
 
 ## How it runs
 
-1. **Add emails.** Paste Gmail "Show original" text, upload `.eml`/`.txt` files, or paste plain blocks. All parsing happens in the browser.
-2. **Review triage.** Each email gets a category — action, reply, wait, FYI, noise — plus a due date, a suggested next step, and a confidence tag. The reviewer can reclassify, edit the next step, untick or delete.
-3. **Morning summary.** A plain-text summary lists only what needs action, with a next step per email; everything else is compressed. Copy it anywhere — email, Slack, notes.
+**Automatic daily mode (the main flow).** One-time setup in Settings: paste a Google OAuth Client ID and connect Gmail (read-only), save a Slack incoming webhook URL, and pick a time. From then on a scheduler in the server checks every 60 seconds and, once per day at the chosen time, fetches the newest 25 inbox emails, runs the same triage rules, builds the morning summary and posts it to Slack — no clicks. "Run now" does the same on demand, and the last report stays visible in Settings.
+
+**Manual mode (on demand).** Paste Gmail "Show original" text, upload `.eml`/`.txt` files, or paste plain blocks. All parsing happens in the browser.
+1. **Review triage.** Each email gets a category — action, reply, wait, FYI, noise — plus a due date, a suggested next step, and a confidence tag. The reviewer can reclassify, edit the next step, untick or delete.
+2. **Morning summary.** A plain-text summary lists only what needs action, with a next step per email; everything else is compressed. Copy it anywhere — email, Slack, notes.
 
 Example:
 
@@ -28,11 +30,16 @@ becomes `• Sarah Malik — Please review the Q4 deck before Friday → Do: Rev
 ## Technical details
 
 ```
-Browser: input → triage.js (rules) → review → summary (copy)
-Server (Node + Express): serves the page only — no storage, no APIs
+Manual:  Browser: input → triage.js (rules) → review → summary (copy)
+Auto:    Server scheduler → Gmail API → triage.js → buildMorningSummary → Slack webhook
+Server (Node + Express + node:sqlite): serves pages, settings API, Gmail OAuth + fetch, Slack relay, scheduler
 ```
 
-**Sources.** Paste text, upload files, **or connect Gmail directly**: the app runs Google's OAuth PKCE flow in the browser (you paste a Web client ID once), then reads your recent inbox through the Gmail API. The access token lives in your browser's local storage and refreshes automatically; the server never sees it. Text parsed from a live inbox is converted to the same shape as pasted exports, so triage behaves identically.
+**Sources.** Paste text, upload files, **or connect Gmail in Settings**: the server runs Google's OAuth PKCE flow (no client secret needed), stores the refresh token in its SQLite database (`$DATA_DIR/app.db`), and reads the inbox through the Gmail API. The token refreshes automatically. Text from a live inbox is converted to the same shape as pasted exports, so triage behaves identically.
+
+**Settings storage.** Everything lives in one SQLite row: Gmail tokens, Slack webhook, schedule time, timezone, and the last run's status and summary. The app's runtime keeps `$DATA_DIR` across restarts, so the settings survive redeploys. The API masks the Slack URL and never returns tokens to the browser.
+
+**Scheduler.** Every 60 seconds the server checks whether the daily time has passed in the configured timezone and no run happened today; if so it runs the job. The deployment is always-on so the container does not sleep. A failed run (Gmail disconnected, Slack down) is recorded in Settings instead of crashing.
 
 **Parsing** (`public/triage.js`). Splits pasted text on `From:` lines (Gmail "Show original", .eml, mbox-style) and falls back to blank-line blocks. Extracts sender name/email, subject, date, body.
 
@@ -52,6 +59,6 @@ Urgency flags ("asap", "urgent", "by Friday", "end of day") raise an email into 
 
 ## Testing and limits
 
-- Tested in a headless browser: sample inbox → triage → review → summary, copy flow, phone-sized screen, zero console errors.
+- Tested end-to-end against a local mock of Google and Slack: connect Gmail → save webhook → save schedule → "run now" posts; the 60-second scheduler fired on its own. Paste flow and phone-sized screens still pass with zero console errors.
 - Sample of 10 emails: 3 need action, 1 urgent, 4 noise — the rest compressed.
 - Not a perfect classifier: indirect phrasing ("it would be great if…") can land in FYI. That is what the review step is for.
