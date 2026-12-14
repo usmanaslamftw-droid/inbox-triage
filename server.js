@@ -5,9 +5,9 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { triageAll, buildMorningSummary } from './public/triage.js';
-import { extractSignature, excerptOf, personKey, relationshipSummary } from './lib/people.js';
-import { summarizePeople, testKey, MODEL as AI_MODEL } from './lib/ai.js';
+import { buildMorningSummary } from './lib/summary.js';
+import { stripQuoted, parseSender, personKey } from './lib/text.js';
+import { triageEmails, summarizePeople, testKey, MODEL as AI_MODEL, MAX_EMAILS } from './lib/ai.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // $DATA_DIR is the durable writable location on the platform; fall back to a
@@ -118,6 +118,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS person_messages (
   subject TEXT DEFAULT '',
   snippet TEXT DEFAULT '',
   excerpt TEXT DEFAULT '',
+  one_line TEXT DEFAULT '',
+  topics TEXT DEFAULT '[]',
   category TEXT DEFAULT '',
   next_step TEXT DEFAULT '',
   crucial INTEGER DEFAULT 0,
@@ -125,9 +127,25 @@ db.exec(`CREATE TABLE IF NOT EXISTS person_messages (
   ingested_at TEXT DEFAULT ''
 )`);
 db.exec('CREATE INDEX IF NOT EXISTS idx_person_messages_person ON person_messages(person_id)');
-for (const col of ['ai_summary TEXT DEFAULT \'\'', 'ai_sig TEXT DEFAULT \'\'', 'ai_at TEXT DEFAULT \'\'']) {
-  try { db.exec('ALTER TABLE people ADD COLUMN ' + col); } catch {} // already added
+for (const col of ['one_line TEXT DEFAULT \'\'', 'topics TEXT DEFAULT \'[]\'']) {
+  try { db.exec('ALTER TABLE person_messages ADD COLUMN ' + col); } catch {} // already there
 }
+// Every email Gemini has triaged, so no email is sent to the AI twice.
+db.exec(`CREATE TABLE IF NOT EXISTS triaged (
+  gmail_msg_id TEXT PRIMARY KEY,
+  date TEXT DEFAULT '',
+  from_raw TEXT DEFAULT '',
+  subject TEXT DEFAULT '',
+  category TEXT DEFAULT '',
+  urgent INTEGER DEFAULT 0,
+  due TEXT DEFAULT '',
+  next_step TEXT DEFAULT '',
+  one_line TEXT DEFAULT '',
+  topics TEXT DEFAULT '[]',
+  automated INTEGER DEFAULT 0,
+  person_name TEXT DEFAULT '',
+  triaged_at TEXT DEFAULT ''
+)`);
 db.exec('CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT DEFAULT \'\')');
 const kvGet = (k) => (db.prepare('SELECT value FROM kv WHERE key = ?').get(k) || {}).value || '';
 const kvSet = (k, v) => db.prepare('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v);
@@ -193,9 +211,6 @@ function messageFromFull(full) {
     body: walkText(payload, []).join('\n').slice(0, 20000),
   };
 }
-function msgText(msg) {
-  return 'From: ' + msg.from + (msg.to ? '\nTo: ' + msg.to : '') + '\nSubject: ' + msg.subject + (msg.date ? '\nDate: ' + msg.date : '') + '\n\n' + msg.body;
-}
 function isoDate(headerDate, fallback) {
   const d = headerDate ? Date.parse(headerDate) : NaN;
   return Number.isFinite(d) ? new Date(d).toISOString() : fallback;
@@ -240,79 +255,73 @@ async function fetchInboxMessages(maxResults = 100) {
   return out;
 }
 
-function parseContact(from) {
-  const angle = from.match(/<([^>]+)>/);
-  const email = (angle ? angle[1] : from.trim()).toLowerCase().replace(/^mailto:/, '');
-  let name = from.replace(/<[^>]+>/, '').trim().replace(/^["']|["']$/g, '').trim();
-  const hasName = !!name && !name.includes('@');
-  if (!hasName) name = email.split('@')[0].replace(/[._-]+/g, ' ');
-  name = name.replace(/\b\w/g, c => c.toUpperCase());
-  return { email, name: name.slice(0, 80), hasName };
+// ---- AI triage + Network CRM ----
+const aiStatus = () => { try { return JSON.parse(kvGet('ai_status') || '{}'); } catch { return {}; } };
+const setAiStatus = (patch) => kvSet('ai_status', JSON.stringify({ ...aiStatus(), ...patch, at: new Date().toISOString() }));
+
+function triagedRow(r) {
+  return { id: r.gmail_msg_id, date: r.date, from: r.from_raw, subject: r.subject, category: r.category, urgent: !!r.urgent, due: r.due,
+    nextStep: r.next_step, oneLine: r.one_line, topics: JSON.parse(r.topics || '[]'), automated: !!r.automated,
+    who: r.person_name || parseSender(r.from_raw).name || parseSender(r.from_raw).email || 'Unknown' };
 }
 
-const STOPWORDS = new Set("the,to,and,for,of,a,in,on,at,by,with,from,as,is,are,be,been,was,were,this,that,these,those,it,its,you,your,we,our,us,they,their,them,he,she,his,her,i,me,my,have,has,had,will,would,can,could,should,do,does,did,not,no,or,so,if,but,please,re,hi,hello,dear,thanks,thank,regards,reply,re,fw,fwd,meeting,update,email,emails,see,get,let,know,good,great,new,week,tomorrow,today,etc,just,one,time,day,work,going,morning,afternoon,night,i'm,i've,we're,it's,about,what,how,out,any,all,also,need,want,via,here".split(","));
-function topicsFor(subjects) {
-  const counts = {};
-  for (const s of subjects) {
-    for (const w of s.toLowerCase().split(/[^a-z0-9']+/)) {
-      if (w.length < 3 || STOPWORDS.has(w)) continue;
-      counts[w] = (counts[w] || 0) + 1;
-    }
-  }
-  return Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([w]) => w);
-}
-
-// ---- CRM ingest ----
-// A person is identified by the name signed at the bottom of the email. With
-// no sign-off, the sender's display name (or address) is used instead.
-function identify(msg) {
-  const c = parseContact(msg.from);
-  const sig = extractSignature(msg.body);
-  let name = sig ? sig.name : c.name;
-  // "Sarah" signed by "Sarah Malik <...>" keeps the fuller name.
-  if (sig && !sig.name.includes(' ') && c.hasName && c.name.toLowerCase().startsWith(sig.name.toLowerCase() + ' ')) name = c.name;
-  // A first name alone joins the one person with that first name who wrote from the same address.
-  if (sig && !name.includes(' ')) {
-    const like = db.prepare(`SELECT name FROM people WHERE lower(name) LIKE ? AND emails LIKE ?`).all(name.toLowerCase() + ' %', '%"' + c.email + '"%');
-    if (like.length === 1) name = like[0].name;
-  }
-  const key = (sig || c.hasName) ? personKey(name, c.email) : personKey('', c.email);
-  return { key, name, email: c.email, signed: sig ? 1 : 0, signedName: sig ? sig.name : '', title: sig ? sig.title : '', org: sig ? sig.org : '' };
-}
-
-function ingestMessages(msgs, runAt) {
-  const upsert = db.prepare(`INSERT INTO people (key, name, signed, title, org, updated_at) VALUES (?, ?, ?, ?, ?, ?)
-    ON CONFLICT(key) DO UPDATE SET
-      name = CASE WHEN excluded.signed >= people.signed AND length(excluded.name) >= length(people.name) THEN excluded.name ELSE people.name END,
-      signed = MAX(people.signed, excluded.signed),
-      title = COALESCE(NULLIF(excluded.title, ''), people.title),
-      org = COALESCE(NULLIF(excluded.org, ''), people.org),
-      updated_at = excluded.updated_at`);
-  const getPerson = db.prepare('SELECT id FROM people WHERE key = ?');
-  const insMsg = db.prepare(`INSERT OR IGNORE INTO person_messages (person_id, gmail_msg_id, from_email, signed_name, date, subject, snippet, excerpt, category, next_step, crucial, urgent, ingested_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`);
-  let added = 0;
-  for (const msg of msgs) {
-    if (!msg.from) continue;
-    const t = triageAll(msgText(msg))[0];
-    if (!t || t.category === 'noise') continue;
-    const who = identify(msg);
-    upsert.run(who.key, who.name, who.signed, who.title, who.org, runAt);
-    const personId = getPerson.get(who.key).id;
-    db.prepare(`UPDATE people SET emails = json_insert(emails, '$[#]', ?) WHERE id = ? AND NOT EXISTS (SELECT 1 FROM json_each(people.emails) WHERE value = ?)`).run(who.email, personId, who.email);
-    const res = insMsg.run(personId, msg.id, who.email, who.signedName, isoDate(msg.date, runAt), msg.subject.slice(0, 300), msg.snippet,
-      excerptOf(msg.body), t.category, t.nextStep, t.needsYou ? 1 : 0, t.urgent ? 1 : 0, runAt);
-    if (res.changes > 0) added++;
-  }
-  refreshPeople(runAt);
-  return added;
-}
-
-function refreshPeople(runAt) {
+// Triage the given Gmail messages with Gemini (only ones never triaged before, at most
+// MAX_EMAILS), file real people into the Network, and refresh their summaries.
+// Returns the triaged rows for all given messages, newest first.
+async function processMessages(msgs, runAt) {
+  const key = aiKey();
+  if (!key) throw new Error('No Gemini API key: add one in Settings');
   const ownEmail = getRow().gmail_email || '';
-  const msgsOf = db.prepare('SELECT * FROM person_messages WHERE person_id = ? ORDER BY date DESC LIMIT 60');
-  const agg = db.prepare('SELECT COUNT(*) n, SUM(crucial) c, MIN(date) first FROM person_messages WHERE person_id = ?');
-  // Fold "Hamza" into "Hamza Raza" when exactly one full name matches and they share an address,
-  // whichever email arrived first.
+  const getT = db.prepare('SELECT * FROM triaged WHERE gmail_msg_id = ?');
+  const fresh = msgs.filter(m => !getT.get(m.id)).slice(0, MAX_EMAILS);
+  let added = 0;
+  const touched = new Set();
+  if (fresh.length) {
+    const results = await triageEmails(key, fresh.map(m => ({ id: m.id, from: m.from, date: m.date, subject: m.subject, body: stripQuoted(m.body) })), ownEmail);
+    const insT = db.prepare(`INSERT OR REPLACE INTO triaged (gmail_msg_id, date, from_raw, subject, category, urgent, due, next_step, one_line, topics, automated, person_name, triaged_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+    const upsertP = db.prepare(`INSERT INTO people (key, name, signed, title, org, updated_at) VALUES (?, ?, 1, ?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET
+        name = CASE WHEN length(excluded.name) >= length(people.name) THEN excluded.name ELSE people.name END,
+        title = COALESCE(NULLIF(excluded.title, ''), people.title),
+        org = COALESCE(NULLIF(excluded.org, ''), people.org),
+        updated_at = excluded.updated_at`);
+    const getP = db.prepare('SELECT id FROM people WHERE key = ?');
+    const insM = db.prepare(`INSERT OR IGNORE INTO person_messages (person_id, gmail_msg_id, from_email, signed_name, date, subject, snippet, excerpt, one_line, topics, category, next_step, crucial, urgent, ingested_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+    for (const m of fresh) {
+      const t = results.get(m.id);
+      if (!t) continue; // not returned by the AI this time; retried on the next run
+      const date = isoDate(m.date, runAt);
+      insT.run(m.id, date, m.from, m.subject.slice(0, 300), t.category, t.urgent ? 1 : 0, t.due, t.nextStep, t.oneLine, JSON.stringify(t.topics), t.automated ? 1 : 0, t.person ? t.person.name : '', runAt);
+      if (!t.person) continue;
+      const sender = parseSender(m.from);
+      // "Hamza" from the same address as an existing "Hamza Raza" joins that person.
+      let name = t.person.name;
+      if (!name.includes(' ')) {
+        const full = db.prepare(`SELECT name FROM people WHERE lower(name) LIKE ? AND EXISTS (SELECT 1 FROM json_each(people.emails) WHERE value = ?)`).all(name.toLowerCase() + ' %', sender.email);
+        if (full.length === 1) name = full[0].name;
+      }
+      const k = personKey(name, sender.email);
+      upsertP.run(k, name, t.person.title, t.person.org, runAt);
+      const pid = getP.get(k).id;
+      db.prepare(`UPDATE people SET emails = json_insert(emails, '$[#]', ?) WHERE id = ? AND NOT EXISTS (SELECT 1 FROM json_each(people.emails) WHERE value = ?)`).run(sender.email, pid, sender.email);
+      const needs = t.category === 'action' || t.category === 'reply';
+      const r = insM.run(pid, m.id, sender.email, t.person.name, date, m.subject.slice(0, 300), m.snippet, stripQuoted(m.body).replace(/\s+/g, ' ').slice(0, 600),
+        t.oneLine, JSON.stringify(t.topics), t.category, t.nextStep, needs ? 1 : 0, t.urgent ? 1 : 0, runAt);
+      if (r.changes) { added++; touched.add(pid); }
+    }
+    setAiStatus({ triaged: results.size, error: '' });
+  }
+  refreshPeopleStats(runAt);
+  const missing = db.prepare(`SELECT COUNT(*) c FROM people WHERE email_count > 0 AND summary = ''`).get().c;
+  if (touched.size || missing) await refreshSummaries([...touched], key, ownEmail);
+  // Show the merged Network name ("Hamza" -> "Hamza Raza") in the morning summary.
+  const nameOf = db.prepare('SELECT p.name FROM person_messages pm JOIN people p ON p.id = pm.person_id WHERE pm.gmail_msg_id = ?');
+  const rows = msgs.map(m => getT.get(m.id)).filter(Boolean).map(r => { const t = triagedRow(r); const n = nameOf.get(r.gmail_msg_id); if (n) t.who = n.name; return t; });
+  rows.sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0));
+  return { rows, fresh: fresh.length, added, pending: msgs.filter(m => !getT.get(m.id)).length };
+}
+
+function refreshPeopleStats(runAt) {
   const people = db.prepare('SELECT id, name, emails FROM people').all();
   for (const p of people) {
     if (p.name.includes(' ')) continue;
@@ -321,97 +330,87 @@ function refreshPeople(runAt) {
       && JSON.parse(o.emails || '[]').some(e => mine.includes(e)));
     if (full.length !== 1) continue;
     db.prepare('UPDATE person_messages SET person_id = ? WHERE person_id = ?').run(full[0].id, p.id);
-    db.prepare(`UPDATE people SET email_count = 0, crucial_count = 0 WHERE id = ?`).run(p.id);
+    db.prepare(`UPDATE people SET email_count = 0, crucial_count = 0, summary = '' WHERE id = ?`).run(p.id);
+    db.prepare(`UPDATE people SET summary = '' WHERE id = ?`).run(full[0].id); // rewrite with the merged history
   }
-  const upd = db.prepare(`UPDATE people SET emails = ?, first_contact_at = ?, last_contact_at = ?, email_count = ?, crucial_count = ?,
-    topics = ?, last_subject = ?, summary = ?, updated_at = ? WHERE id = ?`);
-  for (const p of db.prepare('SELECT * FROM people').all()) {
+  const msgsOf = db.prepare('SELECT from_email, date, subject, topics FROM person_messages WHERE person_id = ? ORDER BY date DESC');
+  const agg = db.prepare('SELECT COUNT(*) n, SUM(crucial) c, MIN(date) first FROM person_messages WHERE person_id = ?');
+  const upd = db.prepare(`UPDATE people SET emails = ?, first_contact_at = ?, last_contact_at = ?, email_count = ?, crucial_count = ?, topics = ?, last_subject = ?, updated_at = ? WHERE id = ?`);
+  for (const p of db.prepare('SELECT id FROM people').all()) {
     const msgs = msgsOf.all(p.id);
     if (!msgs.length) continue;
     const a = agg.get(p.id);
+    const tally = {};
+    for (const m of msgs) for (const t of JSON.parse(m.topics || '[]')) tally[t] = (tally[t] || 0) + 1;
+    const topics = Object.entries(tally).sort((x, y) => y[1] - x[1]).slice(0, 5).map(([t]) => t);
     const emails = [...new Set(msgs.map(m => m.from_email).filter(Boolean))];
-    const topics = topicsFor(msgs.map(m => m.subject + ' ' + m.excerpt));
-    const summary = relationshipSummary({ name: p.name, title: p.title, org: p.org, emails }, msgs, { ownEmail });
-    upd.run(JSON.stringify(emails), a.first || '', msgs[0].date, a.n, a.c || 0, JSON.stringify(topics), msgs[0].subject, summary, runAt, p.id);
+    upd.run(JSON.stringify(emails), a.first || '', msgs[0].date, a.n, a.c || 0, JSON.stringify(topics), msgs[0].subject, runAt, p.id);
   }
 }
 
-// Optional AI summaries: only people whose emails changed since their last AI summary,
-// newest first; capped per run so a free-tier key lasts. Rules summary stays as fallback.
-let aiRunning = false;
-async function refreshAiSummaries(force = false) {
-  const key = aiKey();
-  if (!key || aiRunning) return { skipped: true };
-  aiRunning = true;
+// One Gemini request: relationship summaries for the people whose emails changed
+// (plus anyone still missing one), at most MAX_EMAILS people.
+async function refreshSummaries(ids, key, ownEmail) {
+  const missing = db.prepare(`SELECT id FROM people WHERE email_count > 0 AND summary = '' ORDER BY last_contact_at DESC`).all().map(r => r.id);
+  const want = [...new Set([...ids, ...missing])].slice(0, MAX_EMAILS);
+  const getP = db.prepare('SELECT * FROM people WHERE id = ? AND email_count > 0');
+  const msgsOf = db.prepare('SELECT date, subject, one_line, category FROM person_messages WHERE person_id = ? ORDER BY date DESC LIMIT 8');
+  const people = want.map(id => getP.get(id)).filter(Boolean).map(p => ({
+    id: p.id, name: p.name, title: p.title, org: p.org, emails: JSON.parse(p.emails || '[]'), count: p.email_count,
+    msgs: msgsOf.all(p.id).map(m => ({ date: m.date, subject: m.subject, oneLine: m.one_line, category: m.category })),
+  }));
+  if (!people.length) return;
   try {
-    const msgsOf = db.prepare('SELECT date, subject, snippet, excerpt FROM person_messages WHERE person_id = ? ORDER BY date DESC LIMIT 8');
-    const rows = db.prepare('SELECT * FROM people WHERE email_count > 0 ORDER BY last_contact_at DESC').all();
-    const candidates = [];
-    for (const r of rows) {
-      const sig = `${r.email_count}|${r.last_contact_at}|${r.name}`;
-      if (!force && r.ai_sig === sig && r.ai_summary) continue;
-      candidates.push({ id: r.id, name: r.name, title: r.title, org: r.org, emails: JSON.parse(r.emails || '[]'), count: r.email_count, sig, msgs: msgsOf.all(r.id) });
-    }
-    if (!candidates.length) return { updated: 0, pending: 0 }; // nothing changed; keep the last status
-    const { done, error } = await summarizePeople(key, candidates, getRow().gmail_email || '');
-    const upd = db.prepare('UPDATE people SET ai_summary = ?, ai_sig = ?, ai_at = ? WHERE id = ?');
-    const at = new Date().toISOString();
-    for (const d of done) upd.run(d.summary, d.sig, at, d.id);
-    const st = { at, updated: done.length, pending: candidates.length - done.length, error };
-    kvSet('ai_status', JSON.stringify(st));
-    console.log('[ai] updated=' + st.updated + ' pending=' + st.pending + (error ? ' err=' + error : ''));
-    return st;
-  } finally { aiRunning = false; }
+    const got = await summarizePeople(key, people, ownEmail);
+    const upd = db.prepare('UPDATE people SET summary = ? WHERE id = ?');
+    for (const [id, text] of got) upd.run(text, id);
+    setAiStatus({ summarized: got.size, summaryError: '' });
+  } catch (e) {
+    console.error('[ai] summaries', e.message);
+    setAiStatus({ summaryError: e.message }); // the triage still counts; summaries retry next run
+  }
 }
-const aiStatus = () => { try { return JSON.parse(kvGet('ai_status') || '{}'); } catch { return {}; } };
 
+// "Process 20 older emails": walk the inbox list (cheap, no AI) to find the newest
+// messages never triaged, then triage up to MAX_EMAILS of them.
 let scanState = null;
-async function scanHistory(max = 1000) {
+async function scanOlder() {
   if (scanState && scanState.running) return scanState;
   scanState = { running: true, fetched: 0, total: 0, added: 0, startedAt: new Date().toISOString(), doneAt: '', error: '' };
   try {
     const access = await gmailToken();
-    const runAt = new Date().toISOString();
+    const seen = db.prepare('SELECT 1 FROM triaged WHERE gmail_msg_id = ?');
+    const ids = [];
     let pageToken = '';
-    let collected = [];
-    while (scanState.fetched < max) {
-      const params = new URLSearchParams({ q: 'in:inbox', maxResults: '200' });
+    for (let page = 0; page < 10 && ids.length < MAX_EMAILS; page++) {
+      const params = new URLSearchParams({ q: 'in:inbox', maxResults: '100' });
       if (pageToken) params.set('pageToken', pageToken);
       const r = await fetch(GMAIL_API + '/gmail/v1/users/me/messages?' + params, { headers: { Authorization: 'Bearer ' + access } });
       if (r.status === 401) { save({ access_token: '', access_expires_at: 0 }); throw new Error('Gmail access expired — reconnect'); }
       if (!r.ok) throw new Error('Gmail list failed: ' + r.status);
       const d = await r.json().catch(() => ({}));
-      const batch = d.messages || [];
-      if (!batch.length) break;
-      for (const b of batch) {
-        const id = b.id;
-        if (!id || scanState.fetched >= max) break;
-        try {
-          const mr = await fetch(GMAIL_API + '/gmail/v1/users/me/messages/' + id + '?format=full', { headers: { Authorization: 'Bearer ' + access } });
-          if (mr.ok) {
-            const full = await mr.json().catch(() => ({}));
-            const msg = messageFromFull(full);
-            if (msg.from || msg.subject || msg.body) collected.push(msg);
-          }
-        } catch {}
-        scanState.fetched++;
-        if (scanState.fetched % 50 === 0) console.log('[scan] fetched', scanState.fetched);
-      }
+      for (const m of d.messages || []) if (m.id && !seen.get(m.id) && !ids.includes(m.id) && ids.length < MAX_EMAILS) ids.push(m.id);
       pageToken = d.nextPageToken || '';
       if (!pageToken) break;
     }
-    const before = db.prepare('SELECT COUNT(*) c FROM person_messages').get().c;
-    scanState.added = ingestMessages(collected, runAt);
-    try { await refreshAiSummaries(); } catch (e) { console.error('[ai]', e.message); }
-    const after = db.prepare('SELECT COUNT(*) c FROM person_messages').get().c;
-    scanState.total = after;
-    scanState.doneAt = new Date().toISOString();
+    const msgs = [];
+    for (const id of ids) {
+      const mr = await fetch(GMAIL_API + '/gmail/v1/users/me/messages/' + id + '?format=full', { headers: { Authorization: 'Bearer ' + access } });
+      if (!mr.ok) continue;
+      const msg = messageFromFull(await mr.json().catch(() => ({})));
+      if (msg.from || msg.subject || msg.body) msgs.push(msg);
+      scanState.fetched++;
+    }
+    const res = await processMessages(msgs, new Date().toISOString());
+    scanState.added = res.added;
+    scanState.triaged = res.fresh;
+    scanState.total = db.prepare('SELECT COUNT(*) c FROM triaged').get().c;
   } catch (err) {
     scanState.error = err.message;
-    scanState.doneAt = new Date().toISOString();
   } finally {
     scanState.running = false;
-    console.log('[scan] done added=' + scanState.added + ' total=' + scanState.total + (scanState.error ? ' err=' + scanState.error : ''));
+    scanState.doneAt = new Date().toISOString();
+    console.log('[scan] triaged=' + (scanState.triaged || 0) + ' added=' + scanState.added + (scanState.error ? ' err=' + scanState.error : ''));
   }
   return scanState;
 }
@@ -429,24 +428,17 @@ async function runJob(manual = false) {
   const status = {};
   const stamps = { started: new Date().toISOString() };
   try {
-    const msgs = await fetchInboxMessages(100);
-    const sorted = [...msgs].sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0));
-    const text = sorted.slice(0, 25).map(msgText).join('\n\n');
-    const emails = triageAll(text);
+    const msgs = await fetchInboxMessages(MAX_EMAILS);
+    const res = await processMessages(msgs, stamps.started);
+    const emails = res.rows;
     const summary = buildMorningSummary(emails);
-    const needs = emails.filter(e => e.needsYou && e.category !== 'noise').length;
-    const urgent = emails.filter(e => e.urgent && e.category !== 'noise').length;
     if (row.slack_webhook) {
       const blocks = [{ type: 'header', text: { type: 'plain_text', text: '☀️ Morning inbox summary' } }];
       const s = summary.text;
       const intro = s.split('\n').slice(0, 2).join('\n');
-      const needsText = s.split('\n\n')[1] || '';
-      if (needsText.trim()) {
-        blocks.push({ type: 'section', text: { type: 'mrkdwn', text: needsText.slice(0, 2800) } });
-      } else {
-        blocks.push({ type: 'section', text: { type: 'mrkdwn', text: 'Nothing needs your action today.' } });
-      }
-      blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: intro + (urgent ? ' · ' + urgent + ' urgent' : '') }] });
+      const needsText = summary.needs ? (s.split('\n\n')[1] || '') : '';
+      blocks.push({ type: 'section', text: { type: 'mrkdwn', text: needsText.trim() ? needsText.slice(0, 2800) : 'Nothing needs your action today.' } });
+      blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: intro }] });
       const target = SLACK_BASE ? row.slack_webhook.replace('https://hooks.slack.com', SLACK_BASE) : row.slack_webhook;
       const resp = await fetch(target, {
         method: 'POST',
@@ -458,20 +450,18 @@ async function runJob(manual = false) {
     } else {
       status.posted = false;
     }
-    let crmAdded = 0;
-    try { crmAdded = ingestMessages(msgs, stamps.started); } catch (e) { console.error('[crm] ingest failed', e.message); }
-    try { const ai = await refreshAiSummaries(); if (!ai.skipped) status.ai = ai; } catch (e) { console.error('[ai]', e.message); }
     save({
       last_run_at: stamps.started,
       last_run_status: status.posted ? 'ok' : 'ok-no-slack',
       last_summary: summary.text,
       last_run_emails: emails.length,
-      last_run_needs: needs,
+      last_run_needs: summary.needs,
       last_success_date: localNow(row.timezone).date,
     });
-    status.ok = true; status.emails = emails.length; status.needs = needs; status.urgent = urgent; status.crmAdded = crmAdded;
+    Object.assign(status, { ok: true, emails: emails.length, needs: summary.needs, urgent: summary.urgent, newlyTriaged: res.fresh, crmAdded: res.added });
   } catch (err) {
     save({ last_run_at: stamps.started, last_run_status: 'error: ' + err.message });
+    if (/gemini/i.test(err.message)) setAiStatus({ error: err.message });
     status.ok = false; status.error = err.message;
   }
   return status;
@@ -485,6 +475,8 @@ async function maybeRunScheduled() {
   const target = String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
   if (now.time < target) return false;
   if (row.last_success_date === now.date) return false; // already ran successfully today
+  // After a failure, wait 15 minutes before retrying so a rate-limited key is not hammered.
+  if (String(row.last_run_status || '').startsWith('error') && Date.now() - Date.parse(row.last_run_at || 0) < 15 * 60_000) return false;
   const res = await runJob(true);
   console.log('[scheduler] fired at', now.iso, '->', JSON.stringify(res));
   return true;
@@ -524,7 +516,7 @@ app.get('/api/settings', (_req, res) => {
     aiFromEnv: !!ENV_GEMINI_KEY,
     aiModel: AI_MODEL,
     aiStatus: aiStatus(),
-    aiCount: db.prepare("SELECT COUNT(*) c FROM people WHERE email_count > 0 AND ai_summary != ''").get().c,
+    maxEmails: MAX_EMAILS,
   });
 });
 
@@ -538,7 +530,7 @@ app.post('/api/settings', (req, res) => {
   }
   if (typeof b.geminiKey === 'string') {
     const k = b.geminiKey.trim();
-    if (k && !/^[A-Za-z0-9_\-]{20,200}$/.test(k)) return res.status(400).json({ error: 'That does not look like a Gemini API key.' });
+    if (k && !/^[A-Za-z0-9_.\-]{20,200}$/.test(k)) return res.status(400).json({ error: 'That does not look like a Gemini API key.' });
     kvSet('gemini_api_key', k);
   }
   if (typeof b.dailyEnabled === 'boolean') patch.daily_enabled = b.dailyEnabled;
@@ -644,11 +636,6 @@ app.post('/api/ai/test', async (req, res) => {
   try { await testKey(k); res.json({ ok: true, model: AI_MODEL }); } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
-app.post('/api/ai/refresh', async (req, res) => {
-  if (!aiKey()) return res.status(400).json({ error: 'No Gemini API key saved yet.' });
-  try { res.json(await refreshAiSummaries(!!(req.body && req.body.force))); } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
 app.post('/api/run', async (_req, res) => {
   res.json(await runJob(true));
 });
@@ -661,8 +648,7 @@ function personOut(r) {
     email: emails[0] || '', emails,
     lastContact: r.last_contact_at || '', firstContact: r.first_contact_at || '',
     emailCount: r.email_count || 0, crucialCount: r.crucial_count || 0,
-    lastSubject: r.last_subject || '', topics: JSON.parse(r.topics || '[]'), summary: r.ai_summary || r.summary || '',
-    summarySource: r.ai_summary ? 'ai' : 'rules', rulesSummary: r.summary || '',
+    lastSubject: r.last_subject || '', topics: JSON.parse(r.topics || '[]'), summary: r.summary || '',
   };
 }
 
@@ -670,7 +656,7 @@ app.get('/api/network', (req, res) => {
   const q = ((req.query.q || '') + '').trim().toLowerCase();
   const like = '%' + q + '%';
   const rows = q
-    ? db.prepare(`SELECT * FROM people WHERE email_count > 0 AND (lower(name) LIKE ? OR lower(emails) LIKE ? OR lower(org) LIKE ? OR lower(title) LIKE ? OR lower(summary) LIKE ? OR lower(ai_summary) LIKE ?) ORDER BY last_contact_at DESC LIMIT 200`).all(like, like, like, like, like, like)
+    ? db.prepare(`SELECT * FROM people WHERE email_count > 0 AND (lower(name) LIKE ? OR lower(emails) LIKE ? OR lower(org) LIKE ? OR lower(title) LIKE ? OR lower(summary) LIKE ?) ORDER BY last_contact_at DESC LIMIT 200`).all(like, like, like, like, like)
     : db.prepare('SELECT * FROM people WHERE email_count > 0 ORDER BY last_contact_at DESC LIMIT 200').all();
   res.json({ contacts: rows.map(personOut) });
 });
@@ -684,16 +670,15 @@ app.get('/api/network/:id', (req, res) => {
   if (!Number.isInteger(id)) return res.status(400).json({ error: 'Bad contact id' });
   const person = db.prepare('SELECT * FROM people WHERE id = ?').get(id);
   if (!person) return res.status(404).json({ error: 'Contact not found' });
-  const chats = db.prepare('SELECT date, subject, snippet, excerpt, from_email, signed_name FROM person_messages WHERE person_id = ? ORDER BY date DESC LIMIT 5').all(id);
-  const crucial = db.prepare('SELECT date, subject, snippet, excerpt, category, next_step FROM person_messages WHERE person_id = ? AND crucial = 1 ORDER BY date DESC LIMIT 10').all(id);
+  const chats = db.prepare('SELECT date, subject, snippet, excerpt, one_line, from_email, signed_name FROM person_messages WHERE person_id = ? ORDER BY date DESC LIMIT 5').all(id);
+  const crucial = db.prepare('SELECT date, subject, snippet, excerpt, one_line, category, next_step FROM person_messages WHERE person_id = ? AND crucial = 1 ORDER BY date DESC LIMIT 10').all(id);
   res.json({ contact: personOut(person), chats, crucial });
 });
 
-app.post('/api/network/scan', async (req, res) => {
-  const max = Math.min(2000, Math.max(50, Number((req.body && req.body.max) || 1000)));
-  if (scanState && scanState.running) return res.status(409).json({ error: 'A scan is already running.' });
-  res.json({ started: true, max });
-  scanHistory(max).catch(() => {});
+app.post('/api/network/scan', async (_req, res) => {
+  if (scanState && scanState.running) return res.status(409).json({ error: 'Already processing older emails.' });
+  res.json({ started: true, max: MAX_EMAILS });
+  scanOlder().catch(() => {});
 });
 
 setInterval(() => { maybeRunScheduled().catch(e => console.error('[scheduler]', e.message)); }, 60_000);

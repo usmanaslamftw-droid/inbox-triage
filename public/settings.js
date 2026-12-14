@@ -43,13 +43,14 @@ async function refresh() {
     $('ai-fields').style.display = s.aiFromEnv ? 'none' : '';
     $('save-ai-btn').style.display = s.aiFromEnv ? 'none' : '';
     $('clear-ai-btn').style.display = (s.aiConfigured && !s.aiFromEnv) ? '' : 'none';
-    $('ai-key').placeholder = s.aiConfigured && !s.aiFromEnv ? 'Saved (paste a new key to replace it)' : 'AIza…';
-    pill($('ai-pill'), s.aiConfigured, s.aiConfigured ? 'On' : 'Off — using rules');
+    $('ai-key').placeholder = s.aiConfigured && !s.aiFromEnv ? 'Saved (paste a new key to replace it)' : 'Paste your key';
+    pill($('ai-pill'), s.aiConfigured, s.aiConfigured ? 'Key set' : 'No key');
     const st = s.aiStatus || {};
-    $('ai-meta').textContent = !s.aiConfigured ? 'No key: summaries come from the built-in rules.'
-      : `Model ${s.aiModel}${s.aiFromEnv ? ' · key set in the app configuration' : ''} · ${s.aiCount} of ${s.contactsCount} people have an AI summary`
-        + (st.at ? ` · last AI update ${new Date(st.at).toLocaleString()}: ${st.updated} written` + (st.pending ? `, ${st.pending} waiting for the next run` : '') : '')
-        + (st.error ? ` · last error: ${st.error}` : '');
+    const err = st.error || st.summaryError;
+    $('ai-meta').textContent = !s.aiConfigured ? 'No key yet: runs will fail until a Gemini key is added.'
+      : `Model ${s.aiModel}${s.aiFromEnv ? ' · key set in the app configuration' : ''} · up to ${s.maxEmails} emails per run`
+        + (st.at ? ` · last AI call ${new Date(st.at).toLocaleString()}` : '')
+        + (err ? ` · last error: ${err}` : '');
     if (s.lastSummary) {
       $('last-summary-wrap').style.display = '';
       $('last-summary').textContent = s.lastSummary;
@@ -160,7 +161,7 @@ async function post(url, body) {
 $('save-ai-btn').onclick = async () => {
   const key = $('ai-key').value.trim();
   if (!key) { setStatus('Paste your Gemini API key first.', false); return; }
-  try { await post('/api/ai/test', { key }); await post('/api/settings', { geminiKey: key }); $('ai-key').value = ''; setStatus('Key works and is saved. Summaries will be written on the next run, or click "Write summaries now".', true); refresh(); }
+  try { await post('/api/ai/test', { key }); await post('/api/settings', { geminiKey: key }); $('ai-key').value = ''; setStatus('Key works and is saved. Click Run now to triage your inbox.', true); refresh(); }
   catch (e) { setStatus('Gemini rejected the key: ' + e.message, false); }
 };
 $('test-ai-btn').onclick = async () => {
@@ -168,13 +169,7 @@ $('test-ai-btn').onclick = async () => {
   try { const d = await post('/api/ai/test', key ? { key } : {}); setStatus('The key works (' + d.model + ').', true); }
   catch (e) { setStatus('Test failed: ' + e.message, false); }
 };
-$('refresh-ai-btn').onclick = async () => {
-  $('refresh-ai-btn').disabled = true; $('refresh-ai-btn').textContent = 'Writing…';
-  try { const d = await post('/api/ai/refresh', {}); setStatus(d.error ? 'Stopped early: ' + d.error : `Wrote ${d.updated} AI summaries` + (d.pending ? `; ${d.pending} more will be written on later runs.` : '.'), !d.error); }
-  catch (e) { setStatus(e.message, false); }
-  finally { $('refresh-ai-btn').disabled = false; $('refresh-ai-btn').textContent = 'Write summaries now'; refresh(); }
-};
 $('clear-ai-btn').onclick = async () => {
-  try { await post('/api/settings', { geminiKey: '' }); setStatus('Key removed. Summaries fall back to the built-in rules for new changes.', true); refresh(); }
+  try { await post('/api/settings', { geminiKey: '' }); setStatus('Key removed. Runs need a Gemini key to work.', true); refresh(); }
   catch (e) { setStatus(e.message, false); }
 };

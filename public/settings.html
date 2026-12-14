@@ -97,16 +97,15 @@
   </div>
 
   <div class="card">
-    <h2>AI summaries (optional)</h2>
-    <p class="desc">Add a free Google Gemini key and the Network tab writes each relationship summary with AI instead of the built-in rules. Without a key, or if the free limit runs out, the rules summary is used.</p>
+    <h2>AI (Google Gemini)</h2>
+    <p class="desc">Gemini triages each run's latest 20 emails (category, urgency, due date, next step, who wrote it) and writes the relationship summaries in Network. Emails already triaged are never sent again.</p>
     <div id="ai-fields">
     <label class="field" for="ai-key">Gemini API key</label>
-    <input id="ai-key" type="password" placeholder="AIza…" autocomplete="off" spellcheck="false">
+    <input id="ai-key" type="password" placeholder="Paste your key" autocomplete="off" spellcheck="false">
     </div>
     <div class="row" style="margin-top:12px">
       <button class="primary" id="save-ai-btn" type="button">Save key</button>
       <button class="ghost" id="test-ai-btn" type="button">Test key</button>
-      <button class="ghost" id="refresh-ai-btn" type="button">Write summaries now</button>
       <button class="ghost" id="clear-ai-btn" type="button" style="display:none">Remove key</button>
       <span id="ai-pill"></span>
     </div>
@@ -118,7 +117,7 @@
         <li>Click <b>Create API key</b>. No card is needed for the free tier.</li>
         <li>Paste the key above, click <b>Save key</b>, then <b>Test key</b>.</li>
       </ol>
-      <p class="meta">Each run sends the subject and the first lines of recent emails for people whose mail changed to Google's Gemini API, up to 3 requests per run. Google may use free-tier requests to improve its products.</p>
+      <p class="meta">Each run uses up to 2 Gemini requests: one to triage new emails (sender, subject and the first 1,500 characters of each), one for relationship summaries. Google may use free-tier requests to improve its products.</p>
     </details>
   </div>
 

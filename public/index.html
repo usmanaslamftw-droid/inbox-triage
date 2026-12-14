@@ -98,7 +98,7 @@
     </div>
     <div class="panel">
       <h2>Morning summary</h2>
-      <p class="desc">The latest report from your inbox — posted to Slack automatically if you have a webhook configured.</p>
+      <p class="desc">Gemini triages your latest 20 emails into a report, posted to Slack automatically if you have a webhook configured.</p>
       <div class="bar">
         <button class="primary" id="run-btn" type="button">Run now (fetch + post)</button>
         <span class="status hidden" id="run-status"></span>
@@ -110,10 +110,10 @@
   <section id="view-network" class="hidden">
     <div class="panel">
       <h2>Network</h2>
-      <p class="desc">Everyone in your inbox, grouped by the name they sign with, with a short summary of each relationship and the crucial emails for reference. Updated on every run.</p>
+      <p class="desc">Everyone in your inbox, grouped by the name they sign with, with an AI-written summary of each relationship and the crucial emails for reference. Updated on every run.</p>
       <div class="bar">
         <input class="search" id="search" type="text" placeholder="Search people or emails…">
-        <button class="ghost" id="scan-btn" type="button">Scan more of my inbox</button>
+        <button class="ghost" id="scan-btn" type="button">Process 20 older emails</button>
       </div>
       <p class="status hidden" id="scan-status"></p>
     </div>
@@ -239,20 +239,19 @@ async function openContact(id) {
   const c = d.contact;
   $('detail-name').textContent = c.name;
   $('detail-summary').textContent = c.summary || 'Not enough email yet to describe this relationship.';
-  $('detail-summary-label').textContent = c.summarySource === 'ai' ? 'Relationship · AI summary' : 'Relationship';
-  $('detail-meta').textContent = [c.title, c.org].filter(Boolean).join(', ') + ([c.title, c.org].some(Boolean) ? ' · ' : '') + (c.emails || [c.email]).join(', ') + (c.signed ? ' · name from email sign-off' : '') + ' · last contact ' + fmtDate(c.lastContact) + ' · ' + c.emailCount + ' emails · ' + c.crucialCount + ' crucial';
+  $('detail-meta').textContent = [c.title, c.org].filter(Boolean).join(', ') + ([c.title, c.org].some(Boolean) ? ' · ' : '') + (c.emails || [c.email]).join(', ') + ' · last contact ' + fmtDate(c.lastContact) + ' · ' + c.emailCount + ' emails · ' + c.crucialCount + ' crucial';
   $('detail-topics').innerHTML = (c.topics || []).map(t => '<span class="tag">' + esc(t) + '</span>').join('');
   $('detail-chats').innerHTML = d.chats.length ? d.chats.map(m => `
     <div class="chat">
       <div class="s">${esc(m.subject || '(no subject)')}</div>
       <div class="d">${fmtDate(m.date)}</div>
-      ${(m.excerpt || m.snippet) ? '<div class="sn">' + esc((m.excerpt || m.snippet).slice(0, 240)) + '</div>' : ''}
+      ${(m.one_line || m.excerpt || m.snippet) ? '<div class="sn">' + esc((m.one_line || m.excerpt || m.snippet).slice(0, 240)) + '</div>' : ''}
     </div>`).join('') : '<div class="empty">No recent chats.</div>';
   $('detail-crucial').innerHTML = d.crucial.length ? d.crucial.map(m => `
     <div class="crucial">
       <div class="s">${esc(m.subject || '(no subject)')}</div>
       <div class="d">${fmtDate(m.date)} · ${esc(m.category)}</div>
-      ${m.snippet ? '<div class="sn">' + esc(m.snippet) + '</div>' : ''}
+      ${(m.one_line || m.snippet) ? '<div class="sn">' + esc(m.one_line || m.snippet) + '</div>' : ''}
       ${m.next_step ? '<div class="sn">Next step: ' + esc(m.next_step) + '</div>' : ''}
     </div>`).join('') : '<div class="empty">No crucial emails yet.</div>';
   $('detail-panel').classList.remove('hidden');
@@ -261,24 +260,25 @@ async function openContact(id) {
 
 async function scanMore() {
   const btn = $('scan-btn');
-  btn.disabled = true; btn.textContent = 'Scanning…';
+  btn.disabled = true; btn.textContent = 'Processing…';
   const st = $('scan-status');
   try {
-    await fetch('/api/network/scan', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ max: 1000 }) });
-    st.className = 'status'; st.textContent = 'Scanning your inbox history… this can take a minute.';
+    const start = await fetch('/api/network/scan', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    if (!start.ok) throw new Error((await start.json().catch(() => ({}))).error || 'Could not start');
+    st.className = 'status'; st.textContent = 'Fetching the next 20 older emails and triaging them with Gemini…';
     for (let i = 0; i < 90; i++) {
       await new Promise(r => setTimeout(r, 2000));
       const s = await (await fetch('/api/network/status')).json();
       if (!s.running) {
         st.className = 'status ' + (s.error ? 'err' : 'ok');
-        st.textContent = s.error ? 'Scan failed: ' + s.error : 'Scan finished: ' + s.added + ' new messages · ' + s.total + ' stored.';
+        st.textContent = s.error ? 'Failed: ' + s.error : (s.triaged ? 'Done: ' + s.triaged + ' older emails triaged, ' + s.added + ' added to your network · ' + s.total + ' emails triaged so far.' : 'No older emails left to process.');
         break;
       } else {
-        st.textContent = 'Scanning… ' + s.fetched + ' messages fetched so far.';
+        st.textContent = 'Working… ' + s.fetched + ' emails fetched, triaging with Gemini.';
       }
     }
-  } catch (e) { st.className = 'status err'; st.textContent = 'Scan failed: ' + e.message; }
-  finally { btn.disabled = false; btn.textContent = 'Scan more of my inbox'; await loadNetwork(); await loadSettings(); }
+  } catch (e) { st.className = 'status err'; st.textContent = 'Failed: ' + e.message; }
+  finally { btn.disabled = false; btn.textContent = 'Process 20 older emails'; await loadNetwork(); await loadSettings(); }
 }
 
 $('tab-inbox').onclick = () => { $('tab-inbox').classList.add('on'); $('tab-network').classList.remove('on'); $('view-inbox').classList.remove('hidden'); $('view-network').classList.add('hidden'); };

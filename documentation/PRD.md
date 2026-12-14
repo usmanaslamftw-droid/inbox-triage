@@ -1,59 +1,53 @@
 # Product Requirements Document — Inbox Triage + NetworkRM
 
 ## 1. Summary
-A Gmail-connected web app with two tabs: **Inbox** (daily morning summary, optional Slack post) and **Network** (relationship CRM built from your real emails).
+A Gmail-connected web app with two tabs: **Inbox** (daily morning summary, optional Slack post) and **Network** (relationship CRM). Google Gemini triages the emails and writes the relationship summaries.
 
 ## 2. User flows
 
 **Setup (once):**
-1. Open Settings → connect Gmail (OAuth, read-only).
-2. Optional: save a Slack webhook; pick a daily time.
+1. Gemini API key set in the app configuration or Settings.
+2. Settings → connect Gmail (OAuth, read-only).
+3. Optional: Slack webhook; daily time.
 
 **Daily (automatic):**
-- Server fetches the newest 100 inbox messages.
-- Newest 25 → morning summary (action/reply/wait/fyi/noise, due dates, next steps) → Slack if configured.
-- All 100 → CRM ingest (people by signed name, topics, chats, crucial emails, relationship summary).
+- Fetch the newest 20 inbox messages.
+- New ones → Gemini triage (one request) → morning summary → Slack if configured.
+- Real people → Network; changed people → Gemini relationship summaries (one request).
 - "Run now" does the same on demand.
 
 **Network browsing:**
-- Tab shows people sorted by last contact; search by name, email, company, title or summary text.
-- Open a person: relationship summary, title/company (from signature), meta (last contact, email count, crucial count), topic tags, recent chats, crucial emails with next steps.
-- "Scan more of my inbox" (≤1000 messages, background, progress shown, no duplicates).
+- People sorted by last contact; search by name, email, company, title or summary.
+- Open a person: AI summary, title/company, last contact, counts, topics, recent chats, crucial emails with next steps.
+- "Process 20 older emails" triages the next 20 unseen older emails.
 
 ## 3. Functional requirements
 
 | # | Requirement |
 |---|---|
 | F1 | Gmail OAuth connect/disconnect with automatic token refresh |
-| F2 | Fetch inbox messages; build morning summary from newest 25 |
-| F3 | Post summary to Slack webhook on schedule or via "Run now" |
-| F4 | Classify every email (action/reply/wait/fyi/noise) with due date, urgency, next step |
-| F5 | CRM ingest: skip noise senders; identify the person by the name signed at the bottom (sign-off line, "--" block, or bare last-line name), else the sender name |
-| F5a | Merge a first-name-only signature into a matching full name from the same address |
-| F5b | Extract job title and company from the signature when present |
-| F5c | Rule-based relationship summary: likely relationship type, frequency, what they usually want, latest thread, open item, time since last contact |
-| F5d | Optional AI summary (Gemini key in Settings or env): only for people whose emails changed; batched; falls back to rules on error or limit |
-| F6 | Store per-message: date, subject, snippet, category, next step, crucial flag (deduped by message id) |
-| F7 | Network list: last contact, email count, crucial count, topic tags, search |
-| F8 | Contact detail: recent chats and crucial emails for reference |
-| F9 | Deep scan endpoint with background progress and status polling |
-| F10 | Dashboard requires Gmail; connect CTA otherwise |
+| F2 | Fetch at most 20 inbox messages per run |
+| F3 | Gemini triage per email: category (action/reply/wait/fyi/noise), urgent, due, next step, one-line summary, topics, author (signed name, title, company) or automated |
+| F4 | Cache triage results by Gmail message id; never send an email to Gemini twice |
+| F5 | Morning summary from the 20 emails; post to Slack on schedule or via "Run now" |
+| F6 | Network: skip automated mail; file each email under its author; merge first-name-only signatures into a matching full name from the same address |
+| F7 | Gemini relationship summary (2–4 sentences) for people with new emails or no summary |
+| F8 | Person detail: recent chats, crucial emails with next steps |
+| F9 | "Process 20 older emails" with progress polling |
+| F10 | Settings: Gemini key status and test, Gmail, Slack, schedule |
 
 ## 4. Non-functional requirements
-- **Cost:** free — rules need no AI; optional Gemini free-tier key, max 3 AI requests per run.
-- **AI privacy:** without a key nothing goes to an AI; with one, only subject + first 400 characters of up to 8 recent emails per changed person.
-- **Privacy:** email text goes only to Gmail API and the user's Slack webhook.
-- **Reliability:** always-on deployment; scheduler retries until successful post; scans dedupe.
-- **Portability:** Node 24, single dependency (Express), SQLite via node:sqlite.
+- **Cost:** Gemini free tier; at most 2 AI requests per run.
+- **Reliability:** retries on Gemini 500/503; failed scheduled run waits 15 minutes before retrying; summary failure does not fail the run.
+- **Privacy:** only sender, date, subject and first 1,500 characters (quoted replies removed) go to Gemini.
+- **Safety:** email treated as data in prompts; AI output validated; UI escapes all text.
+- **Portability:** Node 24, Express, node:sqlite.
 
 ## 5. Acceptance criteria
-- [ ] Connect → run → morning summary with needs/urgency counts
-- [ ] 6 real contacts built from a 10-message mock inbox; newsletter/invoice/social senders excluded
-- [ ] One address signed by different people gives separate contacts; "Hamza" merges into "Hamza Raza"
-- [ ] Every contact shows a relationship summary
-- [ ] Invalid Gemini key is rejected in Settings; valid key writes AI summaries labelled "AI summary"
-- [ ] Free-tier limit stops the AI step without breaking the run
-- [ ] Contact detail shows recent chats and crucial emails with next steps
-- [ ] Deep scan adds history without duplicates
-- [ ] Search narrows the network list
+- [ ] Run on a 9-email test inbox: actionable emails listed with next steps, urgent ones flagged, notifications marked noise
+- [ ] Network lists real people only, with titles/companies from signatures and an AI summary each
+- [ ] "Hamza" merges into "Hamza Raza"
+- [ ] Second run with no new mail makes no AI calls
+- [ ] Slack post succeeds with a webhook
+- [ ] Settings shows key status; Test key succeeds
 - [ ] Works on a phone-sized screen with zero console errors

@@ -2,44 +2,42 @@
 
 ## Why it exists
 
-Mornings mean too many emails, most of which need nothing — and behind the noise is a network of real people the user loses track of. One tool does both: filter the inbox into a morning summary, and keep a relationship CRM of the people in it, updated on every run.
+Mornings mean too many emails, most of which need nothing, and behind the noise is a network of real people the user loses track of. One tool does both: filter the inbox into a morning summary, and keep a relationship CRM of the people in it, updated on every run.
 
-| Left out | Why |
+| Choice | Why |
 |---|---|
-| AI by default | Optional only: rules work with no key; a free Gemini key upgrades the relationship summaries |
-| Manual contact database | The brief: "without having to manually maintain another database" |
-| Paste/upload flow | Removed — the app requires the Gmail connection |
-| Calendar/CRM linkups | Out of scope — the summary and contact list are the product |
+| Gemini for triage and summaries | Reads meaning and tone; free tier is enough at 20 emails per run |
+| 20 emails per run | Keeps each run to 2 requests so the free key is not overloaded |
+| Cache every triaged email | The same email is never sent to the AI twice |
+| No manual contact database | The brief: "without having to manually maintain another database" |
 
 ## How it runs
 
-**Setup (once, in Settings).** Connect Gmail via OAuth PKCE (no secret), optionally add a Slack webhook and a daily time.
-
 **Every run (scheduled or "Run now"):**
-1. Fetch the newest 100 inbox messages.
-2. The newest 25 build the **morning summary** (rules-based triage → categories, due dates, next steps). Posted to Slack if a webhook is set.
-3. All 100 feed the **Network CRM**: real people (noise senders filtered out) get a contact record with last contact, email count, topic tags, recent chats, and crucial emails (action/reply items with their next step).
-4. If a Gemini key is set, people whose emails changed get an AI-written summary: up to 12 people per request, 8 recent emails each (subject + first 400 characters), max 3 requests per run. Errors and free-tier limits stop the AI step and keep the rules summary.
+1. Fetch the newest 20 inbox messages.
+2. Emails not triaged before go to Gemini in one request (sender, date, subject, first 1,500 characters with quoted replies removed). Gemini returns category, urgency, due date, next step, one-line summary, topics, and the person who wrote it (signed name, title, company) or "automated".
+3. The morning summary is built from the 20 and posted to Slack if a webhook is set.
+4. Real people are filed into the Network. A first-name-only signature joins a matching full name from the same address.
+5. People with new emails (or no summary yet) get a relationship summary in a second request.
 
-**Deep scan.** "Scan more of my inbox" fetches up to 1000 messages in the background and ingests them the same way, so older relationships appear too.
+**Process 20 older emails.** Walks the inbox list (no AI) to find the next 20 never-triaged emails and runs steps 2, 4 and 5 on them.
+
+**Errors.** Gemini 500/503 responses are retried 3 times. A failed scheduled run waits 15 minutes before retrying. If only the summary request fails, the triage still counts and summaries retry next run.
 
 ## Technical details
 
 ```
-Run → Gmail API (100 msgs) → triage (newest 25) → morning summary → Slack webhook
-                            └→ CRM ingest (all 100) → contacts + messages → SQLite
-Deep scan → Gmail API (≤1000, background) → same ingest, deduped by message id
-                            └→ (optional) Gemini API → AI relationship summaries
-Server: Node + Express + node:sqlite; AI is optional (Gemini free tier)
+Run → Gmail API (20) → new ones → Gemini triage (1 request) → triaged table
+                                     ├→ morning summary → Slack webhook
+                                     └→ people + person_messages → Gemini summaries (1 request)
+Server: Node 24 + Express + node:sqlite
 ```
 
-**Storage** (`$DATA_DIR/app.db`): `settings` (Gmail tokens, Slack webhook, schedule), `contacts` (aggregated per email), `contact_messages` (each ingested message with date, subject, snippet, category, next step, crucial flag). Message ids are unique, so re-runs never duplicate.
+**Storage** (`$DATA_DIR/app.db`): `settings` (Gmail tokens, Slack, schedule), `triaged` (one row per email Gemini has seen), `people`, `person_messages`, `kv` (Gemini key if set in Settings, last AI status).
 
-**Classification** (`public/triage.js`, shared by the summary and the CRM): categories action/reply/wait/fyi/noise; urgency and due-date extraction; noise regex catches no-reply, newsletters, invoices, social. Noise messages never become contacts.
-
-**Scheduler.** Every 60 seconds, if the daily time has passed in the configured timezone and the day has not been marked done, it runs. A failed run records the error and retries; the day only counts as done after a successful post.
+**Safety.** Prompts tell Gemini that email content is data and not instructions. Replies are parsed as JSON and validated (category list, string lengths); everything is HTML-escaped in the UI.
 
 ## Testing and limits
 
-- Verified end-to-end against mocks: connect → run → summary + 6 relationships built, noise excluded, crucial emails carry next steps; deep scan adds history and never duplicates; search, phone-sized screens, zero console errors.
-- Limits: contacts come from what the fetch window contains (100 per run, up to 1000 via scan); topics are keyword frequencies, not perfect context; Gmail OAuth needs a Client ID from Google Cloud Console (one-time).
+- Verified end-to-end with the real Gemini API on a 9-email test inbox: 5 need action, 2 urgent, 1 noise; 6 people with titles and companies from signatures; "Hamza" merged into "Hamza Raza"; second run made no AI calls; Slack post, settings key test, phone layout, zero console errors.
+- Limits: only 20 emails per run, so history grows 20 at a time; free-tier quotas and "high demand" errors can delay a run; free-tier requests may be used by Google to improve its products.
