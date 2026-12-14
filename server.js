@@ -222,8 +222,8 @@ app.get('/api/probe', (_req, res) => {
     const marker = path.join(dir, '.persist-probe');
     try {
       fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(marker, 'v' + (process.env.PROBE_TAG || '1') + ':' + Date.now());
-      out[dir] = { writable: true, survivedFromPrevious: fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8') : null };
+      fs.writeFileSync(marker, (process.env.PROBE_TAG || '1') + ':' + Date.now());
+      out[dir] = { writable: true, marker: fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8') : null };
     } catch (e) { out[dir] = { writable: false, error: e.code }; }
   }
   res.json(out);
