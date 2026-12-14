@@ -137,7 +137,15 @@ $('run-now-btn').onclick = async () => {
   $('run-now-btn').textContent = 'Running…';
   try {
     const r = await fetch('/api/run', { method: 'POST' });
-    const d = await r.json();
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Could not start the run');
+    setStatus('Running: fetching your latest 20 emails and triaging them with Gemini… up to a minute.', true);
+    let d = null;
+    for (let i = 0; i < 120 && !d; i++) {
+      await new Promise(res => setTimeout(res, 2000));
+      const st = await (await fetch('/api/run/status')).json();
+      if (!st.running) d = st.result || { ok: false, error: 'No result' };
+    }
+    if (!d) throw new Error('Still running after 4 minutes. Refresh later.');
     if (d.ok) setStatus(`Ran: ${d.emails} emails, ${d.needs} need action${d.posted ? ' · posted to Slack' : ' · no Slack webhook set — summary saved below'}.`, true);
     else setStatus('Run failed: ' + d.error, false);
   } catch (e) { setStatus(e.message, false); } finally {

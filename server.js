@@ -477,8 +477,8 @@ async function maybeRunScheduled() {
   if (row.last_success_date === now.date) return false; // already ran successfully today
   // After a failure, wait 15 minutes before retrying so a rate-limited key is not hammered.
   if (String(row.last_run_status || '').startsWith('error') && Date.now() - Date.parse(row.last_run_at || 0) < 15 * 60_000) return false;
-  const res = await runJob(true);
-  console.log('[scheduler] fired at', now.iso, '->', JSON.stringify(res));
+  if (!startRun(false)) return false; // a manual run is already going
+  console.log('[scheduler] fired at', now.iso);
   return true;
 }
 
@@ -636,9 +636,24 @@ app.post('/api/ai/test', async (req, res) => {
   try { await testKey(k); res.json({ ok: true, model: AI_MODEL }); } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
-app.post('/api/run', async (_req, res) => {
-  res.json(await runJob(true));
+// Runs take 20-60 s (Gmail fetch + Gemini), longer than the hosting proxy waits,
+// so "Run now" starts the job and the page polls /api/run/status.
+let runState = { running: false, result: null, startedAt: '' };
+function startRun(manual) {
+  if (runState.running) return false;
+  runState = { running: true, result: null, startedAt: new Date().toISOString() };
+  runJob(manual)
+    .then(r => { runState.result = r; console.log('[run]', JSON.stringify(r)); })
+    .catch(e => { runState.result = { ok: false, error: e.message }; })
+    .finally(() => { runState.running = false; });
+  return true;
+}
+app.post('/api/run', (_req, res) => {
+  if (scanState && scanState.running) return res.status(409).json({ error: 'Older emails are being processed. Try again when that finishes.' });
+  const started = startRun(true);
+  res.json({ started, running: true, startedAt: runState.startedAt });
 });
+app.get('/api/run/status', (_req, res) => res.json(runState));
 
 // ---- Network (Personal CRM) ----
 function personOut(r) {
@@ -677,6 +692,7 @@ app.get('/api/network/:id', (req, res) => {
 
 app.post('/api/network/scan', async (_req, res) => {
   if (scanState && scanState.running) return res.status(409).json({ error: 'Already processing older emails.' });
+  if (runState.running) return res.status(409).json({ error: 'A run is in progress. Try again when it finishes.' });
   res.json({ started: true, max: MAX_EMAILS });
   scanOlder().catch(() => {});
 });

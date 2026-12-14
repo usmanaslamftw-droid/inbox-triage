@@ -165,6 +165,10 @@ async function loadSettings() {
     return;
   }
   $('connect-cta').classList.add('hidden');
+  // Show whichever tab is selected (the Inbox view starts hidden until we know Gmail is connected).
+  const onNetwork = $('tab-network').classList.contains('on');
+  $('view-inbox').classList.toggle('hidden', onNetwork);
+  $('view-network').classList.toggle('hidden', !onNetwork);
   $('kpi-needs').textContent = settings.lastRunNeeds;
   $('kpi-contacts').textContent = settings.contactsCount;
   $('kpi-schedule').textContent = settings.dailyEnabled ? settings.scheduleTime + ' ' + tzShort(settings.timezone) : 'off';
@@ -185,14 +189,23 @@ async function runNow() {
   const btn = $('run-btn');
   btn.disabled = true; btn.textContent = 'Running…';
   const st = $('run-status');
-  st.className = 'status'; st.textContent = 'Fetching your inbox…';
+  st.className = 'status'; st.textContent = 'Fetching your latest 20 emails and triaging them with Gemini… this takes up to a minute.';
   try {
-    const r = await fetch('/api/run', { method: 'POST' });
-    const d = await r.json();
+    const start = await fetch('/api/run', { method: 'POST' });
+    if (!start.ok) throw new Error((await start.json().catch(() => ({}))).error || 'Could not start the run (' + start.status + ')');
+    let d = null;
+    for (let i = 0; i < 120 && !d; i++) {
+      await new Promise(r => setTimeout(r, 2000));
+      const s = await (await fetch('/api/run/status')).json();
+      if (!s.running) d = s.result || { ok: false, error: 'No result' };
+    }
+    if (!d) throw new Error('Still running after 4 minutes. Refresh the page later.');
     if (d.ok) {
       st.className = 'status ok';
       st.textContent = 'Ran: ' + d.emails + ' emails, ' + d.needs + ' need action' + (d.posted ? ' · posted to Slack' : ' · no Slack webhook set') + ' · network +' + (d.crmAdded || 0);
       await loadSettings();
+      st.className = 'status ok';
+      st.textContent = 'Ran: ' + d.emails + ' emails, ' + d.needs + ' need action' + (d.posted ? ' · posted to Slack' : ' · no Slack webhook set') + ' · ' + (d.newlyTriaged || 0) + ' newly triaged · network +' + (d.crmAdded || 0);
     } else {
       st.className = 'status err'; st.textContent = 'Run failed: ' + d.error;
     }
@@ -289,6 +302,20 @@ $('detail-back').onclick = () => { $('detail-panel').classList.add('hidden'); se
 $('search').addEventListener('input', () => { clearTimeout(window._t); window._t = setTimeout(loadNetwork, 250); });
 
 await loadSettings();
+// A run started earlier (or by the schedule) may still be going.
+(async () => {
+  try {
+    let s = await (await fetch('/api/run/status')).json();
+    if (!s.running) return;
+    const st = $('run-status'), btn = $('run-btn');
+    btn.disabled = true; btn.textContent = 'Running…';
+    st.className = 'status'; st.textContent = 'A run is in progress: triaging your latest emails with Gemini…';
+    while (s.running) { await new Promise(r => setTimeout(r, 2000)); s = await (await fetch('/api/run/status')).json(); }
+    btn.disabled = false; btn.textContent = 'Run now (fetch + post)';
+    await loadSettings();
+    if (s.result && !s.result.ok) { st.className = 'status err'; st.textContent = 'Run failed: ' + s.result.error; }
+  } catch {}
+})();
 </script>
 </body>
 </html>
