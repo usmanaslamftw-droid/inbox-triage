@@ -70,6 +70,18 @@
   .crucial .s { font-weight: 600; font-size: 13.5px; color: var(--low); }
   .empty { padding: 36px 20px; text-align: center; color: var(--ink-soft); }
   .empty strong { display: block; color: var(--ink); margin-bottom: 4px; }
+  .group-h { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-soft); padding: 14px 2px 4px; }
+  .meter { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+  .meter .bar2 { width: 64px; height: 6px; border-radius: 99px; background: #efe9df; overflow: hidden; }
+  .meter .bar2 span { display: block; height: 100%; border-radius: 99px; }
+  .meter .num { font-size: 12px; font-weight: 600; }
+  .stars { color: var(--accent); letter-spacing: 1px; font-size: 12px; }
+  .draft { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin: 6px 0 12px; }
+  .draft .subj { font-weight: 600; font-size: 13.5px; }
+  .draft .why { font-size: 12.5px; color: var(--ink-soft); font-style: italic; margin: 2px 0 8px; }
+  .draft pre { white-space: pre-wrap; font: 13.5px/1.5 "IBM Plex Sans", sans-serif; margin: 0 0 8px; }
+  .insights { margin: 0 0 10px; padding-left: 18px; font-size: 13.5px; }
+  .insights li { margin: 2px 0; }
 </style>
 </head>
 <body>
@@ -103,6 +115,7 @@
         <button class="primary" id="run-btn" type="button">Run now (fetch + post)</button>
         <span class="status hidden" id="run-status"></span>
       </div>
+      <ul class="insights hidden" id="insights"></ul>
       <pre class="sum" id="summary">No report yet. Run now, or wait for the daily schedule.</pre>
     </div>
   </section>
@@ -110,7 +123,7 @@
   <section id="view-network" class="hidden">
     <div class="panel">
       <h2>Network</h2>
-      <p class="desc">Everyone in your inbox, grouped by the name they sign with, with an AI-written summary of each relationship and the crucial emails for reference. Updated on every run.</p>
+      <p class="desc">Everyone in your inbox, grouped by relationship type with the most important first. The meter shows relationship quality; open a person for a suggested next email. Updated on every run.</p>
       <div class="bar">
         <input class="search" id="search" type="text" placeholder="Search people or emails…">
         <button class="ghost" id="scan-btn" type="button">Process 20 older emails</button>
@@ -126,7 +139,9 @@
         <button class="ghost" id="detail-back" type="button">← Back to list</button>
       </div>
       <p class="meta" id="detail-meta"></p>
-      <div class="summary"><div class="summary-label" id="detail-summary-label">Relationship</div><div id="detail-summary"></div></div>
+      <div class="summary"><div class="summary-label">Relationship</div><div id="detail-summary"></div></div>
+      <div id="detail-meter"></div>
+      <div id="detail-draft"></div>
       <p id="detail-topics"></p>
       <div class="detail-grid">
         <div>
@@ -174,6 +189,9 @@ async function loadSettings() {
   $('kpi-schedule').textContent = settings.dailyEnabled ? settings.scheduleTime + ' ' + tzShort(settings.timezone) : 'off';
   $('kpi-last').textContent = settings.lastRunAt ? fmtDate(settings.lastRunAt) : 'never';
   $('summary').textContent = settings.lastSummary || 'No report yet. Run now, or wait for the daily schedule.';
+  const notes = (settings.insights && settings.insights.items) || [];
+  $('insights').classList.toggle('hidden', !notes.length);
+  $('insights').innerHTML = notes.map(n => '<li>' + esc(n) + '</li>').join('');
   if (settings.lastRunStatus) {
     const ok = !String(settings.lastRunStatus).startsWith('error');
     const st = $('run-status');
@@ -222,23 +240,36 @@ async function loadNetwork() {
     list.innerHTML = '<div class="empty"><strong>No contacts yet.</strong>Run the inbox once — relationships are built from your real emails.</div>';
     return;
   }
-  list.innerHTML = d.contacts.map(c => `
+  let html = '', lastCat = null;
+  for (const c of d.contacts) {
+    const cat = c.category || 'other';
+    if (cat !== lastCat) { html += '<div class="group-h">' + esc((d.categories && d.categories[cat]) || cat) + '</div>'; lastCat = cat; }
+    html += `
     <div class="contact" data-id="${c.id}">
       <div class="avatar">${esc(initials(c.name))}</div>
       <div>
-        <div class="who">${esc(c.name)}</div>
-        <div class="meta2">${esc(roleLine(c))}${c.crucialCount ? ' · ' + c.crucialCount + ' crucial' : ''}</div>
+        <div class="who">${esc(c.name)} <span class="stars">${stars(c.importance)}</span></div>
+        <div class="meta2">${esc(roleLine(c))}${c.crucialCount ? ' · ' + c.crucialCount + ' open' : ''}</div>
         ${c.summary ? '<div class="blurb">' + esc(c.summary) + '</div>' : ''}
-        <div>${(c.topics || []).map(t => '<span class="tag">' + esc(t) + '</span>').join('')}</div>
+        ${meter(c)}
       </div>
       <div class="when">${fmtDate(c.lastContact)}<br>${c.emailCount} emails</div>
-    </div>`).join('');
+    </div>`;
+  }
+  list.innerHTML = html;
   list.querySelectorAll('.contact').forEach(el => el.addEventListener('click', () => openContact(Number(el.dataset.id))));
 }
 function roleLine(c) {
   const role = [c.title, c.org].filter(Boolean).join(', ');
   const emails = (c.emails || []).length > 1 ? c.emails[0] + ' +' + (c.emails.length - 1) : (c.email || '');
   return [role, emails].filter(Boolean).join(' · ');
+}
+function stars(n) { return '●'.repeat(Math.max(0, Math.min(5, n || 0))) + '○'.repeat(Math.max(0, 5 - (n || 0))); }
+function meter(c, wide) {
+  if (c.health === null || c.health === undefined) return '';
+  const color = c.health >= 70 ? 'var(--good)' : c.health >= 40 ? 'var(--warn, #9a6b12)' : 'var(--accent)';
+  const label = c.health >= 70 ? 'strong' : c.health >= 40 ? 'needs attention' : 'at risk';
+  return '<div class="meter"><div class="bar2" style="' + (wide ? 'width:160px' : '') + '"><span style="width:' + c.health + '%;background:' + color + '"></span></div><span class="num" style="color:' + color + '">' + c.health + '</span><span class="meta2">' + label + '</span></div>';
 }
 function initials(name) {
   return name.trim().split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase() || '?';
@@ -252,12 +283,26 @@ async function openContact(id) {
   const c = d.contact;
   $('detail-name').textContent = c.name;
   $('detail-summary').textContent = c.summary || 'Not enough email yet to describe this relationship.';
+  $('detail-meter').innerHTML = c.health === null ? '' : '<div class="summary-label">Relationship meter</div>' + meter(c, true)
+    + ((c.reasons || []).length ? '<ul class="insights">' + c.reasons.map(r => '<li>' + esc(r) + '</li>').join('') + '</ul>' : '');
+  $('detail-draft').innerHTML = c.draft ? `
+    <div class="summary-label">Suggested next email</div>
+    <div class="draft">
+      <div class="subj">${esc(c.draft.subject || '(no subject)')}</div>
+      ${c.draft.why ? '<div class="why">' + esc(c.draft.why) + '</div>' : ''}
+      <pre>${esc(c.draft.body)}</pre>
+      <button class="ghost" id="copy-draft" type="button">Copy draft</button>
+    </div>` : '';
+  if (c.draft) $('copy-draft').onclick = async () => {
+    await navigator.clipboard.writeText((c.draft.subject ? 'Subject: ' + c.draft.subject + '\n\n' : '') + c.draft.body);
+    $('copy-draft').textContent = 'Copied';
+  };
   $('detail-meta').textContent = [c.title, c.org].filter(Boolean).join(', ') + ([c.title, c.org].some(Boolean) ? ' · ' : '') + (c.emails || [c.email]).join(', ') + ' · last contact ' + fmtDate(c.lastContact) + ' · ' + c.emailCount + ' emails · ' + c.crucialCount + ' crucial';
   $('detail-topics').innerHTML = (c.topics || []).map(t => '<span class="tag">' + esc(t) + '</span>').join('');
   $('detail-chats').innerHTML = d.chats.length ? d.chats.map(m => `
     <div class="chat">
       <div class="s">${esc(m.subject || '(no subject)')}</div>
-      <div class="d">${fmtDate(m.date)}</div>
+      <div class="d">${fmtDate(m.date)}${m.direction === 'out' ? ' · you sent' : ''}</div>
       ${(m.one_line || m.excerpt || m.snippet) ? '<div class="sn">' + esc((m.one_line || m.excerpt || m.snippet).slice(0, 240)) + '</div>' : ''}
     </div>`).join('') : '<div class="empty">No recent chats.</div>';
   $('detail-crucial').innerHTML = d.crucial.length ? d.crucial.map(m => `
