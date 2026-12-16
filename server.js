@@ -457,15 +457,76 @@ function localNow(tz) {
   } catch { return { date: new Date().toISOString().slice(0, 10), time: new Date().toISOString().slice(11, 16), iso: new Date().toISOString() }; }
 }
 
+// Delete duplicate triaged/person_messages rows (same sender+subject+date) keeping the newest,
+// so the same email never appears twice in the inbox or in summaries.
+function dedupeStored() {
+  try {
+    db.exec(`DELETE FROM triaged WHERE gmail_msg_id IN (
+      SELECT gmail_msg_id FROM (
+        SELECT gmail_msg_id, ROW_NUMBER() OVER (PARTITION BY lower(from_raw), lower(subject), date ORDER BY triaged_at DESC) rn FROM triaged
+      ) WHERE rn > 1)`);
+    db.exec(`DELETE FROM person_messages WHERE id IN (
+      SELECT id FROM (
+        SELECT id, ROW_NUMBER() OVER (PARTITION BY lower(from_email), lower(subject), date ORDER BY ingested_at DESC) rn FROM person_messages
+      ) WHERE rn > 1)`);
+  } catch (e) { console.log('[dedupe]', e.message); }
+}
+
+// Gmail labels: make sure each tag exists as a label, then apply it to freshly triaged inbox mail
+// so the user can filter by tag inside Gmail itself.
+let labelCache = null;
+async function ensureTagLabels(access) {
+  if (labelCache) return labelCache;
+  const listR = await fetch(GMAIL_API + '/gmail/v1/users/me/labels', { headers: { Authorization: 'Bearer ' + access } });
+  if (!listR.ok) throw new Error('Gmail labels: ' + listR.status);
+  const list = await listR.json();
+  const byName = new Map((list.labels || []).map(l => [l.name, l.id]));
+  for (const tag of TAGS) {
+    if (tag === 'Spam' || tag === 'Other') continue; // never create user labels that clash with Gmail's system labels
+    if (byName.has(tag)) continue;
+    const cr = await fetch(GMAIL_API + '/gmail/v1/users/me/labels', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + access, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: tag, labelListVisibility: 'labelShow', messageListVisibility: 'show' }),
+    });
+    if (cr.ok) { const l = await cr.json(); byName.set(tag, l.id); }
+    else console.log('[labels] create ' + tag + ' failed ' + cr.status);
+  }
+  labelCache = byName;
+  return byName;
+}
+async function applyTagLabels(rows, access) {
+  if (!rows || !rows.length) return;
+  try {
+    const labels = await ensureTagLabels(access);
+    for (const r of rows) {
+      if (r.direction === 'out' || !r.tag || r.tag === 'Spam' || r.tag === 'Other') continue;
+      const lid = labels.get(r.tag);
+      if (!lid) continue;
+      const mid = r.id || r.gmail_msg_id;
+      if (!mid) continue;
+      const mr = await fetch(GMAIL_API + '/gmail/v1/users/me/messages/' + mid + '/modify', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + access, 'content-type': 'application/json' },
+        body: JSON.stringify({ addLabelIds: [lid] }),
+      });
+      if (!mr.ok && mr.status !== 404) console.log('[labels] modify ' + mid + ' -> ' + r.tag + ' ' + mr.status);
+    }
+  } catch (e) { console.log('[labels]', e.message); }
+}
+
 async function runJob(manual = false) {
   const row = getRow();
   const status = {};
   const stamps = { started: new Date().toISOString() };
   try {
+    dedupeStored();
     const inbox = (await fetchInboxMessages(MAX_EMAILS)).map(m => ({ ...m, direction: 'in' }));
     const sent = (await fetchGmailMessages('in:sent', SENT_LIMIT)).map(m => ({ ...m, direction: 'out' }));
     const res = await processMessages([...inbox, ...sent], stamps.started);
+    dedupeStored();
     const emails = res.rows.filter(e => e.direction !== 'out');
+    try { const acc = await gmailToken(); applyTagLabels(res.rows, acc).catch(() => {}); } catch {}
     let insights = [];
     try { insights = JSON.parse(kvGet('insights') || '{}').items || []; } catch {}
     const summary = buildMorningSummary(emails, insights);
@@ -591,7 +652,7 @@ app.post('/api/gmail/auth-url', (req, res) => {
     client_id: clientId,
     redirect_uri: redirect,
     response_type: 'code',
-    scope: 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send',
+    scope: 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.modify',
     access_type: 'offline',
     prompt: 'consent',
     code_challenge: challenge,

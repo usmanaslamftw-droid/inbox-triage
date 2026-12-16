@@ -130,8 +130,6 @@
         <span class="status hidden" id="run-status"></span>
       </div>
       <div class="chips" id="chips"></div>
-      <div id="tag-boxes"></div>
-      <ul class="insights hidden" id="insights"></ul>
       <pre class="sum" id="summary">No report yet. Run now, or wait for the daily schedule.</pre>
     </div>
   </section>
@@ -193,26 +191,11 @@ async function loadInbox() {
     const d = await (await fetch('/api/inbox')).json();
     const counts = d.counts || {};
     const tags = d.tags || ['Priority', 'Lead', 'Internal', 'Recruitment', 'PR', 'Networking', 'Invoice', 'Personal', 'Spam', 'Other'];
-    $('chips').innerHTML = '<button class="chip' + (inboxFilter ? '' : ' on') + '" data-t="">All <span class="n">' + d.emails.length + '</span></button>'
-      + tags.filter(t => counts[t]).map(t => '<button class="chip' + (inboxFilter === t ? ' on' : '') + '" data-t="' + esc(t) + '">' + esc(t) + ' <span class="n">' + counts[t] + '</span></button>').join('');
-    $('chips').querySelectorAll('.chip').forEach(b => b.onclick = () => { inboxFilter = b.dataset.t; loadInbox(); });
-    const shown = inboxFilter ? d.emails.filter(e => (e.tag || 'Other') === inboxFilter) : d.emails;
-    const byTag = {};
-    for (const e of shown) (byTag[e.tag || 'Other'] = byTag[e.tag || 'Other'] || []).push(e);
-    let html = '';
-    for (const t of tags) {
-      const list = byTag[t];
-      if (!list || !list.length) continue;
-      html += '<div class="tagsec"><div class="head">' + esc(t) + ' <span class="n">' + list.length + '</span></div>';
-      for (const e of list) html += '<div class="inbox-card' + (e.urgent ? ' hot' : '') + '"><div class="s">' + (e.urgent ? '🔴 ' : '') + esc(e.subject || '(no subject)') + '</div>'
-        + '<div class="who2">' + esc(e.who) + (e.due ? ' · ' + esc(e.due) : '') + '</div>'
-        + (e.nextStep ? '<div class="step">' + esc(e.nextStep) + '</div>' : '')
-        + '<div class="due2">' + esc(e.oneLine || '') + '</div></div>';
-      html += '</div>';
-    }
-    $('tag-boxes').innerHTML = html || '<div class="empty"><strong>Nothing here yet.</strong>Run the inbox to sort your emails into these folders.</div>';
+    $('chips').innerHTML = '<button class="chip on" data-t="">All <span class="n">' + d.emails.length + '</span></button>'
+      + tags.filter(t => counts[t]).map(t => '<button class="chip" data-t="' + esc(t) + '">' + esc(t) + ' <span class="n">' + counts[t] + '</span></button>').join('');
+    // Filtering happens in Gmail via the tag labels; chips here are informational.
   } catch (e) {
-    $('tag-boxes').innerHTML = '<div class="status err">Could not load inbox: ' + esc(e.message) + '</div>';
+    $('chips').innerHTML = '<div class="status err">Could not load inbox counts: ' + esc(e.message) + '</div>';
   }
 }
 async function loadSettings() {
