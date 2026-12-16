@@ -157,7 +157,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS triaged (
   topics TEXT DEFAULT '[]',
   automated INTEGER DEFAULT 0,
   person_name TEXT DEFAULT '',
-  triaged_at TEXT DEFAULT ''
+  triaged_at TEXT DEFAULT '',
+  direction TEXT DEFAULT 'in'
 )`);
 db.exec('CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT DEFAULT \'\')');
 const kvGet = (k) => (db.prepare('SELECT value FROM kv WHERE key = ?').get(k) || {}).value || '';
