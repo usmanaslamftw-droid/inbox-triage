@@ -7,7 +7,7 @@ Mornings mean too many emails, most of which need nothing, and behind the noise 
 | Choice | Why |
 |---|---|
 | Gemini for triage and summaries | Reads meaning and tone; free tier is enough at 20 emails per run |
-| 20 emails per run | Keeps each run to 2 requests so the free key is not overloaded |
+| 50 emails per run | Keeps each run to 2 requests so the free key is not overloaded |
 | Cache every triaged email | The same email is never sent to the AI twice |
 | No manual contact database | The brief: "without having to manually maintain another database" |
 

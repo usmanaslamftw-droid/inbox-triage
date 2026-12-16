@@ -292,11 +292,27 @@ async function openContact(id) {
       ${c.draft.why ? '<div class="why">' + esc(c.draft.why) + '</div>' : ''}
       <pre>${esc(c.draft.body)}</pre>
       <button class="ghost" id="copy-draft" type="button">Copy draft</button>
+      <button class="primary" id="send-draft" type="button">Send to ${esc(c.name)}</button>
+      <span class="meta" id="send-status"></span>
     </div>` : '';
-  if (c.draft) $('copy-draft').onclick = async () => {
-    await navigator.clipboard.writeText((c.draft.subject ? 'Subject: ' + c.draft.subject + '\n\n' : '') + c.draft.body);
-    $('copy-draft').textContent = 'Copied';
-  };
+  if (c.draft) {
+    $('copy-draft').onclick = async () => {
+      await navigator.clipboard.writeText((c.draft.subject ? 'Subject: ' + c.draft.subject + '\n\n' : '') + c.draft.body);
+      $('copy-draft').textContent = 'Copied';
+    };
+    $('send-draft').onclick = async () => {
+      if (!confirm('Send this draft from your Gmail account to ' + c.name + ' (' + (c.email || '') + ')?\n\nSubject: ' + c.draft.subject)) return;
+      const btn = $('send-draft'), st = $('send-status');
+      btn.disabled = true; btn.textContent = 'Sending…';
+      try {
+        const r = await fetch('/api/network/' + c.id + '/send-draft', { method: 'POST' });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || 'Send failed');
+        st.className = 'status ok'; st.textContent = 'Sent ✓'; btn.textContent = 'Sent'; btn.style.display = 'none';
+        await loadNetwork();
+      } catch (e) { st.className = 'status err'; st.textContent = e.message; btn.disabled = false; btn.textContent = 'Send to ' + c.name; }
+    };
+  }
   $('detail-meta').textContent = [c.title, c.org].filter(Boolean).join(', ') + ([c.title, c.org].some(Boolean) ? ' · ' : '') + (c.emails || [c.email]).join(', ') + ' · last contact ' + fmtDate(c.lastContact) + ' · ' + c.emailCount + ' emails · ' + c.crucialCount + ' crucial';
   $('detail-topics').innerHTML = (c.topics || []).map(t => '<span class="tag">' + esc(t) + '</span>').join('');
   $('detail-chats').innerHTML = d.chats.length ? d.chats.map(m => `

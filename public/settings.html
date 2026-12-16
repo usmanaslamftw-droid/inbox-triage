@@ -58,7 +58,7 @@
   <div id="status"></div>
   <div class="card">
     <h2>Gmail</h2>
-    <p class="desc">The app reads your inbox with a read-only Gmail connection. Connect once and it keeps working in the background.</p>
+    <p class="desc">The app reads your inbox and can also send the AI-suggested draft emails you approve. Connect once and it keeps working in the background.</p>
     <div id="client-fields">
     <label class="field" for="client-id">Google OAuth Client ID (Web client)</label>
     <input id="client-id" type="text" placeholder="1234567890-xxxxxxxx.apps.googleusercontent.com" autocomplete="off" spellcheck="false">
@@ -98,7 +98,7 @@
 
   <div class="card">
     <h2>AI (Google Gemini)</h2>
-    <p class="desc">Gemini triages each run's latest 20 emails (category, urgency, due date, next step, who wrote it) and writes the relationship summaries in Network. Emails already triaged are never sent again.</p>
+    <p class="desc">Gemini triages each run's latest 50 emails (category, urgency, due date, next step, who wrote it) and writes the relationship summaries, importance, relationship meter and suggested next email in Network. Emails already triaged are never sent again. The Gmail connection asks for read <em>and send</em> permission so you can send an AI-suggested draft straight from a contact — you always confirm before anything is sent.</p>
     <div id="ai-fields">
     <label class="field" for="ai-key">Gemini API key</label>
     <input id="ai-key" type="password" placeholder="Paste your key" autocomplete="off" spellcheck="false">

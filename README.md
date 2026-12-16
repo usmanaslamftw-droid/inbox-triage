@@ -6,15 +6,15 @@ Two jobs from one Gmail connection: **morning inbox filtering** and a **relation
 
 ## What it does
 
-- **Inbox tab**: each run takes your latest 20 emails, and Gemini sorts them (action, reply, wait, FYI, noise) with urgency, due date, a next step and a one-line summary. The morning summary lists what needs you and is posted to Slack daily if you set a webhook.
-- **Network tab**: every real person in your inbox. Gemini reads who wrote each email (the name signed at the bottom, else the sender name, plus title and company from the signature) and skips automated mail. Each person gets an AI-written relationship summary, last contact, email count, topic tags, recent chats and crucial emails.
+- **Inbox tab**: each run takes your latest 50 emails, and Gemini sorts them (action, reply, wait, FYI, noise) with urgency, due date, a next step and a one-line summary. The morning summary lists what needs you and is posted to Slack daily if you set a webhook.
+- **Network tab**: every real person in your inbox, grouped by relationship type (clients, leads, sales, partners, internal, marketing…) with the most important first. Each person gets an AI-written relationship summary, a 0–100 relationship meter with reasons, importance stars, and a suggested next email you can copy or send directly from the app.
 - **Process 20 older emails**: triages the next 20 older emails not seen yet, to build up history.
 - Emails already triaged are stored and never sent to Gemini again, so repeat runs cost nothing.
 
 ## Setup (one-time)
 
 1. **Gemini key**: get a free key at [Google AI Studio](https://aistudio.google.com/apikey). Set it as `GEMINI_API_KEY` (or paste it in Settings).
-2. **Connect Gmail**: open **Settings** and connect (read-only). With `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` set, there is nothing to paste.
+2. **Connect Gmail**: open **Settings** and connect (read + send — needed so you can send an approved draft from a contact). With `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` set, there is nothing to paste.
 3. **Slack (optional)**: save an incoming webhook URL.
 4. **Schedule (optional)**: pick a daily time.
 

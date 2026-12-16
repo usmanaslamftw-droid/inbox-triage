@@ -585,7 +585,7 @@ app.post('/api/gmail/auth-url', (req, res) => {
     client_id: clientId,
     redirect_uri: redirect,
     response_type: 'code',
-    scope: 'https://www.googleapis.com/auth/gmail.readonly',
+    scope: 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send',
     access_type: 'offline',
     prompt: 'consent',
     code_challenge: challenge,
@@ -728,6 +728,52 @@ app.get('/api/network/:id', (req, res) => {
   const chats = db.prepare('SELECT date, subject, snippet, excerpt, one_line, from_email, signed_name, direction FROM person_messages WHERE person_id = ? ORDER BY date DESC LIMIT 5').all(id);
   const crucial = db.prepare('SELECT date, subject, snippet, excerpt, one_line, category, next_step FROM person_messages WHERE person_id = ? AND crucial = 1 ORDER BY date DESC LIMIT 10').all(id);
   res.json({ contact: personOut(person), chats, crucial });
+});
+
+app.post('/api/network/:id/send-draft', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ error: 'Bad contact id' });
+  const person = db.prepare('SELECT * FROM people WHERE id = ? AND email_count > 0').get(id);
+  if (!person) return res.status(404).json({ error: 'Contact not found' });
+  let draft = null;
+  try { draft = JSON.parse(person.draft || 'null'); } catch {}
+  if (!draft || !draft.body) return res.status(400).json({ error: 'No draft for this contact yet. Run the inbox first.' });
+  const emails = JSON.parse(person.emails || '[]');
+  const toEmail = (emails[0] || '').trim();
+  if (!toEmail) return res.status(400).json({ error: 'No email address saved for this contact.' });
+  const ownEmail = getRow().gmail_email;
+  try {
+    const access = await gmailToken();
+    const subject = (draft.subject || '(no subject)').slice(0, 200);
+    const body = String(draft.body || '').replace(/\r\n/g, '\n').trim();
+    const mime = [
+      'From: ' + ownEmail,
+      'To: ' + toEmail,
+      'Subject: ' + subject,
+      'MIME-Version: 1.0',
+      'Content-Type: text/plain; charset="UTF-8"',
+      'Content-Transfer-Encoding: 8bit',
+      '',
+      body,
+    ].join('\r\n');
+    const r = await fetch(GMAIL_API + '/gmail/v1/users/me/messages/send', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + access, 'content-type': 'application/json' },
+      body: JSON.stringify({ raw: Buffer.from(mime).toString('base64url') }),
+    });
+    if (r.status === 401) { save({ access_token: '', access_expires_at: 0 }); throw new Error('Gmail access expired — reconnect'); }
+    if (r.status === 403) throw new Error('Sending needs Gmail permission. Reconnect Gmail in Settings — the app now asks for send access.');
+    if (!r.ok) throw new Error('Gmail send failed: ' + r.status);
+    const sent = await r.json().catch(() => ({}));
+    const now = new Date().toISOString();
+    // Record the sent message so the relationship meter sees you replied.
+    db.prepare(`INSERT OR IGNORE INTO person_messages (person_id, gmail_msg_id, from_email, signed_name, date, subject, snippet, excerpt, one_line, topics, category, next_step, crucial, urgent, direction, ingested_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,0,0,'out',?)`)
+      .run(id, sent.id || ('sent:' + Date.now()), ownEmail, person.name, now, subject, body.slice(0, 120), body.slice(0, 600), 'Sent draft: ' + subject, '[]', 'fyi', '', now);
+    refreshPeopleStats(now);
+    return res.json({ ok: true, to: toEmail, gmailId: sent.id || '' });
+  } catch (e) {
+    return res.status(500).json({ error: e.message });
+  }
 });
 
 app.post('/api/network/scan', async (_req, res) => {
