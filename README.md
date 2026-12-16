@@ -18,6 +18,7 @@ Two jobs from one Gmail connection: **morning inbox filtering** and a **relation
 3. **Slack (optional)**: save an incoming webhook URL.
 4. **Schedule (optional)**: pick a daily time.
 5. **Dry run (optional)**: in Settings, "Send 30 test emails" sends the sample inbox from the assignment to your own account, so you can watch the triage, tags and Network fill up before real mail arrives.
+5. **Dry run (optional)**: in Settings, "Send 30 test emails" sends the sample inbox from the assignment to your own account, so you can watch the triage, tags and Network fill up before real mail arrives.
 
 ## Run it
 
