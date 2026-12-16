@@ -124,7 +124,7 @@
     </div>
     <div class="panel">
       <h2>Morning summary</h2>
-      <p class="desc">Gemini triages your latest 20 emails into a report, posted to Slack automatically if you have a webhook configured.</p>
+      <p class="desc">Gemini triages your latest 50 emails into a report, posted to Slack automatically if you have a webhook configured.</p>
       <div class="bar">
         <button class="primary" id="run-btn" type="button">Run now (fetch + post)</button>
         <span class="status hidden" id="run-status"></span>
@@ -142,7 +142,7 @@
       <p class="desc">Everyone in your inbox, grouped by relationship type with the most important first. The meter shows relationship quality; open a person for a suggested next email. Updated on every run.</p>
       <div class="bar">
         <input class="search" id="search" type="text" placeholder="Search people or emails…">
-        <button class="ghost" id="scan-btn" type="button">Process 20 older emails</button>
+        <button class="ghost" id="scan-btn" type="button">Process 50 older emails</button>
       </div>
       <p class="status hidden" id="scan-status"></p>
     </div>
@@ -251,7 +251,7 @@ async function runNow() {
   const btn = $('run-btn');
   btn.disabled = true; btn.textContent = 'Running…';
   const st = $('run-status');
-  st.className = 'status'; st.textContent = 'Fetching your latest 20 emails and triaging them with Gemini… this takes up to a minute.';
+  st.className = 'status'; st.textContent = 'Fetching your latest 50 emails and triaging them with Gemini… this takes up to a minute.';
   try {
     const start = await fetch('/api/run', { method: 'POST' });
     if (!start.ok) throw new Error((await start.json().catch(() => ({}))).error || 'Could not start the run (' + start.status + ')');
@@ -383,7 +383,7 @@ async function scanMore() {
   try {
     const start = await fetch('/api/network/scan', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
     if (!start.ok) throw new Error((await start.json().catch(() => ({}))).error || 'Could not start');
-    st.className = 'status'; st.textContent = 'Fetching the next 20 older emails and triaging them with Gemini…';
+    st.className = 'status'; st.textContent = 'Fetching the next 50 older emails and triaging them with Gemini…';
     for (let i = 0; i < 90; i++) {
       await new Promise(r => setTimeout(r, 2000));
       const s = await (await fetch('/api/network/status')).json();
@@ -396,7 +396,7 @@ async function scanMore() {
       }
     }
   } catch (e) { st.className = 'status err'; st.textContent = 'Failed: ' + e.message; }
-  finally { btn.disabled = false; btn.textContent = 'Process 20 older emails'; await loadNetwork(); await loadSettings(); }
+  finally { btn.disabled = false; btn.textContent = 'Process 50 older emails'; await loadNetwork(); await loadSettings(); }
 }
 
 $('tab-inbox').onclick = () => { $('tab-inbox').classList.add('on'); $('tab-network').classList.remove('on'); $('view-inbox').classList.remove('hidden'); $('view-network').classList.add('hidden'); };

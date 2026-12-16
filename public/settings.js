@@ -138,7 +138,7 @@ async function doRunNow() {
   try {
     const r = await fetch('/api/run', { method: 'POST' });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Could not start the run');
-    setStatus('Running: fetching your latest 20 emails and triaging them with Gemini… up to a minute.', true);
+    setStatus('Running: fetching your latest 50 emails and triaging them with Gemini… up to a minute.', true);
     let d = null;
     for (let i = 0; i < 120 && !d; i++) {
       await new Promise(res => setTimeout(res, 2000));

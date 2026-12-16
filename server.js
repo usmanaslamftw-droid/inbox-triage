@@ -320,7 +320,7 @@ async function processMessages(msgs, runAt) {
   if (!key) throw new Error('No Gemini API key: add one in Settings');
   const ownEmail = getRow().gmail_email || '';
   const getT = db.prepare('SELECT * FROM triaged WHERE gmail_msg_id = ?');
-  const fresh = msgs.filter(m => !getT.get(m.id)); // callers already cap the batch
+  const fresh = msgs.filter(m => !getT.get(m.id)).slice(0, MAX_EMAILS); // keep the Gemini request at the cap
   let added = 0;
   const touched = new Set();
   if (fresh.length) {
@@ -405,7 +405,7 @@ async function refreshSummaries(ids, key, ownEmail) {
   }
 }
 
-// "Process 20 older emails": walk the inbox list (cheap, no AI) to find the newest
+// "Process 50 older emails": walk the inbox list (cheap, no AI) to find the newest
 // messages never triaged, then triage up to MAX_EMAILS of them.
 let scanState = null;
 async function scanOlder() {

@@ -8,7 +8,7 @@ Two jobs from one Gmail connection: **morning inbox filtering** and a **relation
 
 - **Inbox tab**: each run takes your latest 50 emails, and Gemini sorts them (action, reply, wait, FYI, noise) with urgency, due date, a next step and a one-line summary, and files each email into a tag folder — Priority, Lead, Internal, Recruitment, PR, Networking, Invoice, Personal, Spam — like your Gmail labels. Counts per tag sit at the top; rule-based fallbacks sort untriaged mail into the right folder.
 - **Network tab**: every real person in your inbox, grouped by relationship type (clients, leads, sales, partners, internal, marketing…) with the most important first. Each person gets an AI-written relationship summary, a 0–100 relationship meter with reasons, importance stars, and a suggested next email you can copy or send directly from the app.
-- **Process 20 older emails**: triages the next 20 older emails not seen yet, to build up history.
+- **Process 50 older emails**: triages the next 50 older emails not seen yet, to build up history.
 - Emails already triaged are stored and never sent to Gemini again, so repeat runs cost nothing.
 
 ## Setup (one-time)
@@ -34,7 +34,7 @@ Optional env: `GEMINI_MODEL` (default `gemini-flash-lite-latest`), `DATA_DIR` (S
 | File | Purpose |
 |---|---|
 | `server.js` | Express server: Gmail OAuth + fetch, AI triage, Network CRM, Slack relay, daily scheduler, SQLite |
-| `lib/ai.js` | Gemini calls: email triage (max 20 per request) and relationship summaries, with retries |
+| `lib/ai.js` | Gemini calls: email triage (max 50 per request) and relationship summaries, with retries |
 | `lib/summary.js` | Formats the morning summary |
 | `lib/text.js` | Strips quoted replies before sending; parses senders |
 | `public/index.html` | Dashboard: Inbox tab and Network tab |
