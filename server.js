@@ -7,7 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { buildMorningSummary } from './lib/summary.js';
 import { stripQuoted, parseSender, personKey } from './lib/text.js';
-import { triageEmails, assessPeople, testKey, MODEL as AI_MODEL, MAX_EMAILS, REL_CATEGORIES } from './lib/ai.js';
+import { triageEmails, assessPeople, testKey, MODEL as AI_MODEL, MAX_EMAILS, REL_CATEGORIES, TAGS } from './lib/ai.js';
+import { tagFor, normalizeTag, TAG_ORDER } from './lib/rules.js';
+import { DRYRUN_EMAILS } from './lib/dryrun-data.js';
 import { AREA_LABEL, AREA_ORDER } from './lib/summary.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -138,6 +140,7 @@ for (const col of ['category TEXT DEFAULT \'\'', 'importance INTEGER DEFAULT 0',
   try { db.exec('ALTER TABLE people ADD COLUMN ' + col); } catch {} // already there
 }
 try { db.exec('ALTER TABLE triaged ADD COLUMN area TEXT DEFAULT \'\''); } catch {}
+try { db.exec('ALTER TABLE triaged ADD COLUMN tag TEXT DEFAULT \'\''); } catch {}
 try { db.exec('ALTER TABLE triaged ADD COLUMN direction TEXT DEFAULT \'in\''); } catch {}
 for (const col of ['one_line TEXT DEFAULT \'\'', 'topics TEXT DEFAULT \'[]\'', 'direction TEXT DEFAULT \'in\'']) {
   try { db.exec('ALTER TABLE person_messages ADD COLUMN ' + col); } catch {} // already there
@@ -152,6 +155,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS triaged (
   urgent INTEGER DEFAULT 0,
   due TEXT DEFAULT '',
   area TEXT DEFAULT '',
+  tag TEXT DEFAULT '',
   next_step TEXT DEFAULT '',
   one_line TEXT DEFAULT '',
   topics TEXT DEFAULT '[]',
@@ -274,15 +278,17 @@ const setAiStatus = (patch) => kvSet('ai_status', JSON.stringify({ ...aiStatus()
 
 function triagedRow(r) {
   return { id: r.gmail_msg_id, date: r.date, from: r.from_raw, subject: r.subject, category: r.category, urgent: !!r.urgent, due: r.due,
-    nextStep: r.next_step, oneLine: r.one_line, topics: JSON.parse(r.topics || '[]'), automated: !!r.automated, area: r.area || '', direction: r.direction || 'in',
+    nextStep: r.next_step, oneLine: r.one_line, topics: JSON.parse(r.topics || '[]'), automated: !!r.automated, area: r.area || '', tag: normalizeTag(r.tag), direction: r.direction || 'in',
     who: r.person_name || parseSender(r.from_raw).name || parseSender(r.from_raw).email || 'Unknown' };
 }
 
 // File one triaged email under its author. Returns the person id, or 0 for automated mail.
 function fileMessage(m, t, date, runAt, direction) {
-  db.prepare(`INSERT OR REPLACE INTO triaged (gmail_msg_id, date, from_raw, subject, category, urgent, due, area, next_step, one_line, topics, automated, person_name, triaged_at, direction) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-    .run(m.id, date, m.from, m.subject.slice(0, 300), t.category, t.urgent ? 1 : 0, t.due, t.area || '', t.nextStep, t.oneLine, JSON.stringify(t.topics), t.automated ? 1 : 0, t.person ? t.person.name : '', runAt, direction);
+  const tag = normalizeTag(t.tag || '');
+  db.prepare(`INSERT OR REPLACE INTO triaged (gmail_msg_id, date, from_raw, subject, category, urgent, due, area, tag, next_step, one_line, topics, automated, person_name, triaged_at, direction) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(m.id, date, m.from, m.subject.slice(0, 300), t.category, t.urgent ? 1 : 0, t.due, t.area || '', tag, t.nextStep, t.oneLine, JSON.stringify(t.topics), t.automated ? 1 : 0, t.person ? t.person.name : '', runAt, direction);
   if (!t.person) return 0;
+  if (tag === 'Spam') return 0; // newsletters and cold outreach never become contacts
   const sender = parseSender(m.from);
   const counterparty = direction === 'out' ? parseSender(m.to) : sender;
   let name = t.person.name;
@@ -711,9 +717,28 @@ app.get('/api/network', (req, res) => {
     ? db.prepare(`SELECT * FROM people WHERE email_count > 0 AND (lower(name) LIKE ? OR lower(emails) LIKE ? OR lower(org) LIKE ? OR lower(title) LIKE ? OR lower(summary) LIKE ?) LIMIT 200`).all(like, like, like, like, like)
     : db.prepare('SELECT * FROM people WHERE email_count > 0 LIMIT 200').all();
   // Important relationships first within each category.
-  const order = Object.fromEntries(AREA_ORDER.map((c, i) => [c, i]));
-  rows.sort((a, b) => (order[a.category] ?? 99) - (order[b.category] ?? 99) || (b.importance || 0) - (a.importance || 0) || (a.health < 0 ? 101 : a.health) - (b.health < 0 ? 101 : b.health));
+  const order = Object.fromEntries(TAG_ORDER.map((c, i) => [c, i]));
+  rows.sort((a, b) => (order[normalizeTag(a.category)] ?? 99) - (order[normalizeTag(b.category)] ?? 99) || (b.importance || 0) - (a.importance || 0) || (a.health < 0 ? 101 : a.health) - (b.health < 0 ? 101 : b.health));
   res.json({ contacts: rows.map(personOut), categories: AREA_LABEL });
+});
+
+// Inbox tab: tag counts at the top + one "inbox" section per tag. Uses the triaged
+// cache from the latest run; untriaged emails get a deterministic rule-based tag.
+app.get('/api/inbox', (_req, res) => {
+  const getT = db.prepare('SELECT * FROM triaged ORDER BY triaged_at DESC, date DESC LIMIT 120');
+  const rows = getT.all().filter(r => r.direction !== 'out');
+  const nameOf = db.prepare('SELECT p.name FROM person_messages pm JOIN people p ON p.id = pm.person_id WHERE pm.gmail_msg_id = ?');
+  const emails = rows.map(r => {
+    const t = triagedRow(r);
+    if (!t.tag) t.tag = normalizeTag(tagFor({ from: r.from_raw, subject: r.subject }));
+    const n = nameOf.get(r.gmail_msg_id);
+    if (n) t.who = n.name;
+    return t;
+  });
+  emails.sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0));
+  const counts = {};
+  for (const e of emails) counts[e.tag || 'Other'] = (counts[e.tag || 'Other'] || 0) + 1;
+  res.json({ emails, counts, tags: TAGS, maxEmails: MAX_EMAILS });
 });
 
 app.get('/api/network/status', (_req, res) => {
@@ -782,6 +807,60 @@ app.post('/api/network/scan', async (_req, res) => {
   res.json({ started: true, max: MAX_EMAILS });
   scanOlder().catch(() => {});
 });
+
+// ---- Dry run ----
+// Sends the 30 test emails from the connected Gmail account back to itself, so the
+// AI triage and Network get realistic data. Background job with progress polling.
+let dryState = null;
+function startDryRun() {
+  if (dryState && dryState.running) return false;
+  dryState = { running: true, sent: 0, total: DRYRUN_EMAILS.length, startedAt: new Date().toISOString(), doneAt: '', error: '' };
+  (async () => {
+    try {
+      const access = await gmailToken();
+      const own = getRow().gmail_email;
+      if (!own) throw new Error('Gmail not connected');
+      for (const e of DRYRUN_EMAILS) {
+        const mime = [
+          'From: ' + own,
+          'To: ' + own,
+          'Subject: ' + e.subject.slice(0, 200),
+          'MIME-Version: 1.0',
+          'Content-Type: text/plain; charset="UTF-8"',
+          'Content-Transfer-Encoding: 8bit',
+          '',
+          e.body,
+          '',
+          'Thanks,',
+          e.sig,
+        ].join('\r\n');
+        const r = await fetch(GMAIL_API + '/gmail/v1/users/me/messages/send', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + access, 'content-type': 'application/json' },
+          body: JSON.stringify({ raw: Buffer.from(mime).toString('base64url') }),
+        });
+        if (r.status === 401) { save({ access_token: '', access_expires_at: 0 }); throw new Error('Gmail access expired — reconnect'); }
+        if (r.status === 403) throw new Error('Dry run needs send permission. Reconnect Gmail (the app asks for send access now).');
+        if (!r.ok) throw new Error('Gmail send failed: ' + r.status);
+        dryState.sent++;
+        await new Promise(res => setTimeout(res, Number(process.env.DRYRUN_DELAY_MS) || 1200)); // be kind to rate limits
+      }
+    } catch (e) {
+      dryState.error = e.message;
+    } finally {
+      dryState.running = false;
+      dryState.doneAt = new Date().toISOString();
+      console.log('[dryrun] sent=' + dryState.sent + (dryState.error ? ' err=' + dryState.error : ''));
+    }
+  })();
+  return true;
+}
+app.post('/api/dryrun', (_req, res) => {
+  if (dryState && dryState.running) return res.status(409).json({ error: 'A dry run is already sending emails.' });
+  if (!startDryRun()) return res.status(409).json({ error: 'Could not start the dry run.' });
+  res.json({ started: true, total: DRYRUN_EMAILS.length });
+});
+app.get('/api/dryrun/status', (_req, res) => res.json(dryState || { running: false, sent: 0, total: DRYRUN_EMAILS.length, startedAt: '', doneAt: '', error: '' }));
 
 setInterval(() => { maybeRunScheduled().catch(e => console.error('[scheduler]', e.message)); }, 60_000);
 maybeRunScheduled().catch(e => console.error('[scheduler boot]', e.message));
