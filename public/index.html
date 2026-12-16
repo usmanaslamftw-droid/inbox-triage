@@ -250,7 +250,7 @@ async function runNow() {
       st.textContent = 'Ran: ' + d.emails + ' emails, ' + d.needs + ' need action' + (d.posted ? ' · posted to Slack' : ' · no Slack webhook set') + ' · network +' + (d.crmAdded || 0);
       await loadSettings();
       st.className = 'status ok';
-      st.textContent = 'Ran: ' + d.emails + ' emails, ' + d.needs + ' need action' + (d.posted ? ' · posted to Slack' : ' · no Slack webhook set') + ' · ' + (d.newlyTriaged || 0) + ' newly triaged · network +' + (d.crmAdded || 0);
+      st.textContent = 'Ran: ' + d.emails + ' emails, ' + d.needs + ' need action' + (d.posted ? ' · posted to Slack' : ' · no Slack webhook set') + ' · ' + (d.newlyTriaged || 0) + ' newly triaged · network +' + (d.crmAdded || 0) + (d.inboxRemaining === 0 ? ' · inbox cleared ✓' : (typeof d.inboxRemaining === 'number' && d.inboxRemaining > 0 ? ' · ' + d.inboxRemaining + ' left in inbox' : ''));
     } else {
       st.className = 'status err'; st.textContent = 'Run failed: ' + d.error;
     }

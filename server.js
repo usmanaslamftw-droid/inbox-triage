@@ -439,6 +439,7 @@ async function scanOlder() {
     scanState.added = res.added;
     scanState.triaged = res.fresh;
     scanState.total = db.prepare('SELECT COUNT(*) c FROM triaged').get().c;
+    try { const acc = await gmailToken(); await applyTagLabels(res.rows, acc); } catch {}
   } catch (err) {
     scanState.error = err.message;
   } finally {
@@ -500,19 +501,34 @@ async function applyTagLabels(rows, access) {
   try {
     const labels = await ensureTagLabels(access);
     for (const r of rows) {
-      if (r.direction === 'out' || !r.tag || r.tag === 'Spam' || r.tag === 'Other') continue;
-      const lid = labels.get(r.tag);
-      if (!lid) continue;
+      if (r.direction === 'out') continue; // sent mail is not in the primary inbox
       const mid = r.id || r.gmail_msg_id;
       if (!mid) continue;
+      const tag = normalizeTag(r.tag);
+      const add = [];
+      const remove = ['INBOX']; // every triaged email leaves the primary inbox (archived)
+      if (tag === 'Spam') add.push('SPAM'); // route obvious spam into the spam folder
+      else { const lid = labels.get(tag || 'Other'); if (lid) add.push(lid); }
       const mr = await fetch(GMAIL_API + '/gmail/v1/users/me/messages/' + mid + '/modify', {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + access, 'content-type': 'application/json' },
-        body: JSON.stringify({ addLabelIds: [lid] }),
+        body: JSON.stringify({ addLabelIds: add, removeLabelIds: remove }),
       });
-      if (!mr.ok && mr.status !== 404) console.log('[labels] modify ' + mid + ' -> ' + r.tag + ' ' + mr.status);
+      if (!mr.ok && mr.status !== 404) console.log('[labels] modify ' + mid + ' -> ' + tag + ' ' + mr.status);
     }
   } catch (e) { console.log('[labels]', e.message); }
+}
+
+// Cheap count of messages still in the primary inbox (for run status feedback).
+async function countInbox() {
+  try {
+    const access = await gmailToken();
+    const q = new URLSearchParams({ maxResults: '500', q: 'in:inbox' });
+    const r = await fetch(GMAIL_API + '/gmail/v1/users/me/messages?' + q, { headers: { Authorization: 'Bearer ' + access } });
+    if (!r.ok) return -1;
+    const l = await r.json().catch(() => ({}));
+    return (l.messages || []).length;
+  } catch { return -1; }
 }
 
 async function runJob(manual = false) {
@@ -521,12 +537,28 @@ async function runJob(manual = false) {
   const stamps = { started: new Date().toISOString() };
   try {
     dedupeStored();
-    const inbox = (await fetchInboxMessages(MAX_EMAILS)).map(m => ({ ...m, direction: 'in' }));
+    // Drain the primary inbox in Gemini-sized chunks so everything gets labeled and archived,
+    // not just the newest 50. Manual runs go further than scheduled ones.
+    const drainCap = manual ? (Number(process.env.INBOX_DRAIN_CAP) || 200) : MAX_EMAILS;
+    const inbox = (await fetchInboxMessages(drainCap)).map(m => ({ ...m, direction: 'in' }));
     const sent = (await fetchGmailMessages('in:sent', SENT_LIMIT)).map(m => ({ ...m, direction: 'out' }));
-    const res = await processMessages([...inbox, ...sent], stamps.started);
+    const chunks = [];
+    for (let i = 0; i < inbox.length; i += MAX_EMAILS) chunks.push(inbox.slice(i, i + MAX_EMAILS));
+    if (!chunks.length) chunks.push([]);
+    const allRows = [];
+    let freshTotal = 0, addedTotal = 0;
+    for (const chunk of chunks) {
+      const res = await processMessages([...chunk, ...sent], stamps.started);
+      freshTotal += res.fresh; addedTotal += res.added;
+      allRows.push(...res.rows);
+    }
     dedupeStored();
-    const emails = res.rows.filter(e => e.direction !== 'out');
-    try { const acc = await gmailToken(); applyTagLabels(res.rows, acc).catch(() => {}); } catch {}
+    const seen = new Set();
+    const uniqRows = allRows.filter(r => { if (seen.has(r.id)) return false; seen.add(r.id); return true; });
+    const emails = uniqRows.filter(e => e.direction !== 'out');
+    const inboxRows = uniqRows.filter(e => e.direction === 'in');
+    try { const acc = await gmailToken(); await applyTagLabels(inboxRows, acc); } catch {}
+    status.inboxRemaining = await countInbox();
     let insights = [];
     try { insights = JSON.parse(kvGet('insights') || '{}').items || []; } catch {}
     const summary = buildMorningSummary(emails, insights);
@@ -556,7 +588,7 @@ async function runJob(manual = false) {
       last_run_needs: summary.needs,
       last_success_date: localNow(row.timezone).date,
     });
-    Object.assign(status, { ok: true, emails: emails.length, needs: summary.needs, urgent: summary.urgent, newlyTriaged: res.fresh, crmAdded: res.added });
+    Object.assign(status, { ok: true, emails: emails.length, needs: summary.needs, urgent: summary.urgent, newlyTriaged: freshTotal, crmAdded: addedTotal });
   } catch (err) {
     save({ last_run_at: stamps.started, last_run_status: 'error: ' + err.message });
     if (/gemini/i.test(err.message)) setAiStatus({ error: err.message });

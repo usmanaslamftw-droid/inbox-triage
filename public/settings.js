@@ -146,7 +146,7 @@ async function doRunNow() {
       if (!st.running) d = st.result || { ok: false, error: 'No result' };
     }
     if (!d) throw new Error('Still running after 4 minutes. Refresh later.');
-    if (d.ok) setStatus(`Ran: ${d.emails} emails, ${d.needs} need action${d.posted ? ' · posted to Slack' : ' · no Slack webhook set — summary saved below'}.`, true);
+    if (d.ok) setStatus(`Ran: ${d.emails} emails, ${d.needs} need action${d.posted ? ' · posted to Slack' : ' · no Slack webhook set — summary saved below'}${d.inboxRemaining === 0 ? ' · inbox cleared ✓' : (typeof d.inboxRemaining === 'number' && d.inboxRemaining > 0 ? ' · ' + d.inboxRemaining + ' left in inbox' : '')}.`, true);
     else setStatus('Run failed: ' + d.error, false);
   } catch (e) { setStatus(e.message, false); } finally {
     $('run-now-btn').disabled = false;

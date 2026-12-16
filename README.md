@@ -6,7 +6,7 @@ Two jobs from one Gmail connection: **morning inbox filtering** and a **relation
 
 ## What it does
 
-- **Inbox tab**: each run takes your latest 50 emails, and Gemini sorts them (action, reply, wait, FYI, noise) with urgency, due date, a next step and a one-line summary, and files each email into a tag folder — Priority, Lead, Internal, Recruitment, PR, Networking, Invoice, Personal, Spam — like your Gmail labels. Counts per tag sit at the top; rule-based fallbacks sort untriaged mail into the right folder.
+- **Inbox tab**: each run drains the primary inbox (in batches of 50, up to 200 on a manual run), and Gemini sorts every email (action, reply, wait, FYI, noise) with urgency, due date, a next step and a one-line summary. Each email gets its Gmail label — Priority, Lead, Internal, Recruitment, PR, Networking, Invoice, Personal, Spam — and is then **archived out of the primary inbox**, so your Gmail inbox ends empty and each tag is filterable in Gmail itself. Spam goes into the spam folder. The tab shows only the brief summary and per-tag counts.
 - **Network tab**: every real person in your inbox, grouped by relationship type (clients, leads, sales, partners, internal, marketing…) with the most important first. Each person gets an AI-written relationship summary, a 0–100 relationship meter with reasons, importance stars, and a suggested next email you can copy or send directly from the app.
 - **Process 50 older emails**: triages the next 50 older emails not seen yet, to build up history.
 - Emails already triaged are stored and never sent to Gemini again, so repeat runs cost nothing.
@@ -17,8 +17,7 @@ Two jobs from one Gmail connection: **morning inbox filtering** and a **relation
 2. **Connect Gmail**: open **Settings** and connect (read + send — needed so you can send an approved draft from a contact). With `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` set, there is nothing to paste.
 3. **Slack (optional)**: save an incoming webhook URL.
 4. **Schedule (optional)**: pick a daily time.
-5. **Dry run (optional)**: in Settings, "Send 30 test emails" sends the sample inbox from the assignment to your own account, so you can watch the triage, tags and Network fill up before real mail arrives.
-5. **Dry run (optional)**: in Settings, "Send 30 test emails" sends the sample inbox from the assignment to your own account, so you can watch the triage, tags and Network fill up before real mail arrives.
+5. **Dry run (optional)**: in Settings, "Send 30 test emails" sends 30 realistic emails drafted from the assignment's sample inbox to your own account, so you can watch the triage, tags and Network fill up before real mail arrives.
 
 ## Run it
 
