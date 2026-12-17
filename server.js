@@ -142,6 +142,7 @@ for (const col of ['category TEXT DEFAULT \'\'', 'importance INTEGER DEFAULT 0',
 try { db.exec('ALTER TABLE triaged ADD COLUMN area TEXT DEFAULT \'\''); } catch {}
 try { db.exec('ALTER TABLE triaged ADD COLUMN tag TEXT DEFAULT \'\''); } catch {}
 try { db.exec('ALTER TABLE triaged ADD COLUMN direction TEXT DEFAULT \'in\''); } catch {}
+try { db.exec('ALTER TABLE triaged ADD COLUMN body TEXT DEFAULT \'\''); } catch {}
 for (const col of ['one_line TEXT DEFAULT \'\'', 'topics TEXT DEFAULT \'[]\'', 'direction TEXT DEFAULT \'in\'']) {
   try { db.exec('ALTER TABLE person_messages ADD COLUMN ' + col); } catch {} // already there
 }
@@ -162,7 +163,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS triaged (
   automated INTEGER DEFAULT 0,
   person_name TEXT DEFAULT '',
   triaged_at TEXT DEFAULT '',
-  direction TEXT DEFAULT 'in'
+  direction TEXT DEFAULT 'in',
+  body TEXT DEFAULT ''
 )`);
 db.exec('CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT DEFAULT \'\')');
 const kvGet = (k) => (db.prepare('SELECT value FROM kv WHERE key = ?').get(k) || {}).value || '';
@@ -285,8 +287,8 @@ function triagedRow(r) {
 // File one triaged email under its author. Returns the person id, or 0 for automated mail.
 function fileMessage(m, t, date, runAt, direction) {
   const tag = normalizeTag(t.tag || '');
-  db.prepare(`INSERT OR REPLACE INTO triaged (gmail_msg_id, date, from_raw, subject, category, urgent, due, area, tag, next_step, one_line, topics, automated, person_name, triaged_at, direction) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-    .run(m.id, date, m.from, m.subject.slice(0, 300), t.category, t.urgent ? 1 : 0, t.due, t.area || '', tag, t.nextStep, t.oneLine, JSON.stringify(t.topics), t.automated ? 1 : 0, t.person ? t.person.name : '', runAt, direction);
+  db.prepare(`INSERT OR REPLACE INTO triaged (gmail_msg_id, date, from_raw, subject, category, urgent, due, area, tag, next_step, one_line, topics, automated, person_name, triaged_at, direction, body) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(m.id, date, m.from, m.subject.slice(0, 300), t.category, t.urgent ? 1 : 0, t.due, t.area || '', tag, t.nextStep, t.oneLine, JSON.stringify(t.topics), t.automated ? 1 : 0, t.person ? t.person.name : '', runAt, direction, stripQuoted(m.body || '').slice(0, 4000));
   if (!t.person) return 0;
   if (tag === 'Spam') return 0; // newsletters and cold outreach never become contacts
   const sender = parseSender(m.from);
@@ -843,9 +845,29 @@ app.get('/api/network/:id', (req, res) => {
   if (!Number.isInteger(id)) return res.status(400).json({ error: 'Bad contact id' });
   const person = db.prepare('SELECT * FROM people WHERE id = ?').get(id);
   if (!person) return res.status(404).json({ error: 'Contact not found' });
-  const chats = db.prepare('SELECT date, subject, snippet, excerpt, one_line, from_email, signed_name, direction FROM person_messages WHERE person_id = ? ORDER BY date DESC LIMIT 5').all(id);
+  const chats = db.prepare('SELECT date, subject, snippet, excerpt, one_line, from_email, signed_name, direction FROM person_messages WHERE person_id = ? ORDER BY date DESC LIMIT 8').all(id);
   const crucial = db.prepare('SELECT date, subject, snippet, excerpt, one_line, category, next_step FROM person_messages WHERE person_id = ? AND crucial = 1 ORDER BY date DESC LIMIT 10').all(id);
   res.json({ contact: personOut(person), chats, crucial });
+});
+
+// One triaged email plus the relationship summary and draft of the person behind it,
+// so an email opened from the Inbox tab shows the same detail as the Network tab.
+app.get('/api/inbox/:msgId', (req, res) => {
+  const r = db.prepare('SELECT * FROM triaged WHERE gmail_msg_id = ?').get(req.params.msgId);
+  if (!r) return res.status(404).json({ error: 'Email not found' });
+  const email = triagedRow(r);
+  email.body = r.body || '';
+  const pid = (db.prepare('SELECT person_id FROM person_messages WHERE gmail_msg_id = ?').get(r.gmail_msg_id) || {}).person_id;
+  let contact = null, chats = [], crucial = [];
+  if (pid) {
+    const person = db.prepare('SELECT * FROM people WHERE id = ?').get(pid);
+    if (person) {
+      contact = personOut(person);
+      chats = db.prepare('SELECT date, subject, snippet, excerpt, one_line, from_email, signed_name, direction FROM person_messages WHERE person_id = ? ORDER BY date DESC LIMIT 8').all(pid);
+      crucial = db.prepare('SELECT date, subject, snippet, excerpt, one_line, category, next_step FROM person_messages WHERE person_id = ? AND crucial = 1 ORDER BY date DESC LIMIT 10').all(pid);
+    }
+  }
+  res.json({ email, contact, chats, crucial });
 });
 
 app.post('/api/network/:id/send-draft', async (req, res) => {

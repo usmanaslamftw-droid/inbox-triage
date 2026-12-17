@@ -87,6 +87,13 @@
   .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
   .chip .n { background: var(--accent-soft); color: var(--accent); border-radius: 99px; font-size: 11px; padding: 1px 7px; }
   .chip.on .n { background: rgba(255,255,255,.25); color: #fff; }
+  .mail { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; margin-top: 8px; cursor: pointer; background: #fff; }
+  .mail:hover { border-color: var(--accent); }
+  .mail.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .mail .s { font-weight: 600; font-size: 13.5px; }
+  .mail .d { font-size: 12px; color: var(--ink-soft); }
+  .mailbody { white-space: pre-wrap; font: 13.5px/1.5 "IBM Plex Sans", sans-serif; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin: 6px 0 12px; max-height: 360px; overflow: auto; }
+  .chat .body { white-space: pre-wrap; font-size: 12.5px; color: var(--ink); margin-top: 4px; }
   .tagsec { margin-bottom: 14px; }
   .tagsec .head { font-size: 12px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-soft); padding: 4px 2px 6px; display: flex; align-items: center; gap: 8px; }
   .tagsec .head .n { background: var(--accent-soft); color: var(--accent); border-radius: 99px; font-size: 11px; padding: 1px 7px; }
@@ -129,8 +136,22 @@
         <button class="primary" id="run-btn" type="button">Run now (fetch + post)</button>
         <span class="status hidden" id="run-status"></span>
       </div>
-      <div class="chips" id="chips"></div>
       <pre class="sum" id="summary">No report yet. Run now, or wait for the daily schedule.</pre>
+    </div>
+    <div class="panel">
+      <h2>Emails by category</h2>
+      <p class="desc">Pick a category to see the emails filed under it. Open one to read it with the sender's relationship summary, a suggested reply and your previous emails.</p>
+      <div class="chips" id="chips"></div>
+      <div id="mail-list"></div>
+    </div>
+    <div class="panel hidden" id="ix-panel">
+      <div class="bar" style="margin-bottom:10px">
+        <h2 id="ix-subject" style="margin:0">Email</h2>
+        <button class="ghost" id="ix-close" type="button">Close</button>
+      </div>
+      <p class="meta" id="ix-meta"></p>
+      <div class="mailbody" id="ix-body"></div>
+      <div id="ix-person"></div>
     </div>
   </section>
 
@@ -152,21 +173,7 @@
         <h2 id="detail-name" style="margin:0">Contact</h2>
         <button class="ghost" id="detail-back" type="button">← Back to list</button>
       </div>
-      <p class="meta" id="detail-meta"></p>
-      <div class="summary"><div class="summary-label">Relationship</div><div id="detail-summary"></div></div>
-      <div id="detail-meter"></div>
-      <div id="detail-draft"></div>
-      <p id="detail-topics"></p>
-      <div class="detail-grid">
-        <div>
-          <h2 style="font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:var(--ink-soft)">Recent chats</h2>
-          <div id="detail-chats"></div>
-        </div>
-        <div>
-          <h2 style="font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:var(--ink-soft)">Crucial emails</h2>
-          <div id="detail-crucial"></div>
-        </div>
-      </div>
+      <div id="detail-body"></div>
     </div>
   </section>
 </main>
@@ -186,18 +193,47 @@ function fmtDate(iso) {
 }
 
 let inboxFilter = '';
+let inboxData = null;
+let openMail = '';
 async function loadInbox() {
   try {
-    const d = await (await fetch('/api/inbox')).json();
-    const counts = d.counts || {};
-    const tags = d.tags || ['Priority', 'Lead', 'Internal', 'Recruitment', 'PR', 'Networking', 'Invoice', 'Personal', 'Spam', 'Other'];
-    $('chips').innerHTML = '<button class="chip on" data-t="">All <span class="n">' + d.emails.length + '</span></button>'
-      + tags.filter(t => counts[t]).map(t => '<button class="chip" data-t="' + esc(t) + '">' + esc(t) + ' <span class="n">' + counts[t] + '</span></button>').join('');
-    // Filtering happens in Gmail via the tag labels; chips here are informational.
+    inboxData = await (await fetch('/api/inbox')).json();
+    renderInbox();
   } catch (e) {
-    $('chips').innerHTML = '<div class="status err">Could not load inbox counts: ' + esc(e.message) + '</div>';
+    $('chips').innerHTML = '<div class="status err">Could not load emails: ' + esc(e.message) + '</div>';
   }
 }
+function renderInbox() {
+  const d = inboxData; if (!d) return;
+  const counts = d.counts || {};
+  const tags = d.tags || ['Priority', 'Lead', 'Internal', 'Recruitment', 'PR', 'Networking', 'Invoice', 'Personal', 'Spam', 'Other'];
+  $('chips').innerHTML = '<button class="chip' + (inboxFilter ? '' : ' on') + '" data-t="">All <span class="n">' + d.emails.length + '</span></button>'
+    + tags.filter(t => counts[t]).map(t => '<button class="chip' + (inboxFilter === t ? ' on' : '') + '" data-t="' + esc(t) + '">' + esc(t) + ' <span class="n">' + counts[t] + '</span></button>').join('');
+  $('chips').querySelectorAll('.chip').forEach(b => b.onclick = () => { inboxFilter = b.dataset.t; renderInbox(); });
+  const shown = inboxFilter ? d.emails.filter(e => (e.tag || 'Other') === inboxFilter) : d.emails;
+  $('mail-list').innerHTML = shown.length ? shown.map(e => `
+    <div class="mail${e.id === openMail ? ' on' : ''}" data-id="${esc(e.id)}">
+      <div class="s">${e.urgent ? '🔴 ' : ''}${esc(e.subject || '(no subject)')}</div>
+      <div class="d">${esc(e.who)} · ${fmtDate(e.date)}${inboxFilter ? '' : ' · ' + esc(e.tag || 'Other')}</div>
+    </div>`).join('') : '<div class="empty"><strong>No emails yet.</strong>Run now to fetch and sort your inbox.</div>';
+  $('mail-list').querySelectorAll('.mail').forEach(el => el.onclick = () => openEmail(el.dataset.id));
+}
+async function openEmail(id) {
+  openMail = id; renderInbox();
+  const r = await fetch('/api/inbox/' + encodeURIComponent(id));
+  if (!r.ok) return;
+  const d = await r.json();
+  const e = d.email;
+  $('ix-subject').textContent = e.subject || '(no subject)';
+  $('ix-meta').textContent = (e.from || e.who) + ' · ' + fmtDate(e.date) + ' · ' + (e.tag || 'Other') + (e.due ? ' · due ' + e.due : '');
+  $('ix-body').textContent = e.body || 'The full text of this email was not saved (it was processed before this update). Run again after new mail arrives, or open it in Gmail.';
+  if (d.contact) renderPerson($('ix-person'), d, () => loadInbox());
+  else $('ix-person').innerHTML = '<div class="empty">No relationship profile for this sender — automated mail and spam are not added to your Network.</div>';
+  $('ix-panel').classList.remove('hidden');
+  $('ix-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+$('ix-close').onclick = () => { openMail = ''; $('ix-panel').classList.add('hidden'); renderInbox(); };
+
 async function loadSettings() {
   settings = await (await fetch('/api/settings')).json();
   if (!settings.gmailConnected) {
@@ -217,8 +253,10 @@ async function loadSettings() {
   $('kpi-last').textContent = settings.lastRunAt ? fmtDate(settings.lastRunAt) : 'never';
   $('summary').textContent = settings.lastSummary || 'No report yet. Run now, or wait for the daily schedule.';
   const notes = (settings.insights && settings.insights.items) || [];
-  $('insights').classList.toggle('hidden', !notes.length);
-  $('insights').innerHTML = notes.map(n => '<li>' + esc(n) + '</li>').join('');
+  if ($('insights')) {
+    $('insights').classList.toggle('hidden', !notes.length);
+    $('insights').innerHTML = notes.map(n => '<li>' + esc(n) + '</li>').join('');
+  }
   if (settings.lastRunStatus) {
     const ok = !String(settings.lastRunStatus).startsWith('error');
     const st = $('run-status');
@@ -307,56 +345,66 @@ async function openContact(id) {
   const r = await fetch('/api/network/' + id);
   if (!r.ok) return;
   const d = await r.json();
+  $('detail-name').textContent = d.contact.name;
+  renderPerson($('detail-body'), d, () => loadNetwork());
+  $('detail-panel').classList.remove('hidden');
+  $('detail-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// Relationship summary, meter, suggested reply and previous emails for one person.
+// Used by the Network tab and by an email opened from the Inbox tab.
+function renderPerson(box, d, onSent) {
   const c = d.contact;
-  $('detail-name').textContent = c.name;
-  $('detail-summary').textContent = c.summary || 'Not enough email yet to describe this relationship.';
-  $('detail-meter').innerHTML = c.health === null ? '' : '<div class="summary-label">Relationship meter</div>' + meter(c, true)
-    + ((c.reasons || []).length ? '<ul class="insights">' + c.reasons.map(r => '<li>' + esc(r) + '</li>').join('') + '</ul>' : '');
-  $('detail-draft').innerHTML = c.draft ? `
-    <div class="summary-label">Suggested next email</div>
+  const meta = [c.title, c.org].filter(Boolean).join(', ') + ([c.title, c.org].some(Boolean) ? ' · ' : '') + (c.emails || [c.email]).join(', ') + ' · last contact ' + fmtDate(c.lastContact) + ' · ' + c.emailCount + ' emails · ' + c.crucialCount + ' crucial';
+  const chatHtml = (d.chats || []).length ? d.chats.map(m => `
+    <div class="chat">
+      <div class="s">${esc(m.subject || '(no subject)')}</div>
+      <div class="d">${fmtDate(m.date)}${m.direction === 'out' ? ' · you sent' : (m.from_email ? ' · ' + esc(m.from_email) : '')}</div>
+      ${(m.excerpt || m.snippet) ? '<div class="body">' + esc(m.excerpt || m.snippet) + '</div>' : ''}
+    </div>`).join('') : '<div class="empty">No recent chats.</div>';
+  const crucialHtml = (d.crucial || []).length ? d.crucial.map(m => `
+    <div class="crucial">
+      <div class="s">${esc(m.subject || '(no subject)')}</div>
+      <div class="d">${fmtDate(m.date)} · ${esc(m.category)}</div>
+      ${m.next_step ? '<div class="sn">Next step: ' + esc(m.next_step) + '</div>' : ''}
+    </div>`).join('') : '<div class="empty">No crucial emails yet.</div>';
+  const h2 = t => '<h2 style="font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:var(--ink-soft)">' + t + '</h2>';
+  box.innerHTML = `
+    <p class="meta">${esc(c.name)} · ${esc(meta)}</p>
+    <div class="summary"><div class="summary-label">Relationship</div><div>${esc(c.summary || 'Not enough email yet to describe this relationship.')}</div></div>
+    ${c.health === null ? '' : '<div class="summary-label">Relationship meter</div>' + meter(c, true) + ((c.reasons || []).length ? '<ul class="insights">' + c.reasons.map(r => '<li>' + esc(r) + '</li>').join('') + '</ul>' : '')}
+    ${c.draft ? `
+    <div class="summary-label">Suggested reply</div>
     <div class="draft">
       <div class="subj">${esc(c.draft.subject || '(no subject)')}</div>
       ${c.draft.why ? '<div class="why">' + esc(c.draft.why) + '</div>' : ''}
       <pre>${esc(c.draft.body)}</pre>
-      <button class="ghost" id="copy-draft" type="button">Copy draft</button>
-      <button class="primary" id="send-draft" type="button">Send to ${esc(c.name)}</button>
-      <span class="meta" id="send-status"></span>
-    </div>` : '';
-  if (c.draft) {
-    $('copy-draft').onclick = async () => {
-      await navigator.clipboard.writeText((c.draft.subject ? 'Subject: ' + c.draft.subject + '\n\n' : '') + c.draft.body);
-      $('copy-draft').textContent = 'Copied';
-    };
-    $('send-draft').onclick = async () => {
-      if (!confirm('Send this draft from your Gmail account to ' + c.name + ' (' + (c.email || '') + ')?\n\nSubject: ' + c.draft.subject)) return;
-      const btn = $('send-draft'), st = $('send-status');
-      btn.disabled = true; btn.textContent = 'Sending…';
-      try {
-        const r = await fetch('/api/network/' + c.id + '/send-draft', { method: 'POST' });
-        const d = await r.json();
-        if (!r.ok) throw new Error(d.error || 'Send failed');
-        st.className = 'status ok'; st.textContent = 'Sent ✓'; btn.textContent = 'Sent'; btn.style.display = 'none';
-        await loadNetwork();
-      } catch (e) { st.className = 'status err'; st.textContent = e.message; btn.disabled = false; btn.textContent = 'Send to ' + c.name; }
-    };
-  }
-  $('detail-meta').textContent = [c.title, c.org].filter(Boolean).join(', ') + ([c.title, c.org].some(Boolean) ? ' · ' : '') + (c.emails || [c.email]).join(', ') + ' · last contact ' + fmtDate(c.lastContact) + ' · ' + c.emailCount + ' emails · ' + c.crucialCount + ' crucial';
-  $('detail-topics').innerHTML = (c.topics || []).map(t => '<span class="tag">' + esc(t) + '</span>').join('');
-  $('detail-chats').innerHTML = d.chats.length ? d.chats.map(m => `
-    <div class="chat">
-      <div class="s">${esc(m.subject || '(no subject)')}</div>
-      <div class="d">${fmtDate(m.date)}${m.direction === 'out' ? ' · you sent' : ''}</div>
-      ${(m.one_line || m.excerpt || m.snippet) ? '<div class="sn">' + esc((m.one_line || m.excerpt || m.snippet).slice(0, 240)) + '</div>' : ''}
-    </div>`).join('') : '<div class="empty">No recent chats.</div>';
-  $('detail-crucial').innerHTML = d.crucial.length ? d.crucial.map(m => `
-    <div class="crucial">
-      <div class="s">${esc(m.subject || '(no subject)')}</div>
-      <div class="d">${fmtDate(m.date)} · ${esc(m.category)}</div>
-      ${(m.one_line || m.snippet) ? '<div class="sn">' + esc(m.one_line || m.snippet) + '</div>' : ''}
-      ${m.next_step ? '<div class="sn">Next step: ' + esc(m.next_step) + '</div>' : ''}
-    </div>`).join('') : '<div class="empty">No crucial emails yet.</div>';
-  $('detail-panel').classList.remove('hidden');
-  $('detail-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      <button class="ghost" data-act="copy" type="button">Copy draft</button>
+      <button class="primary" data-act="send" type="button">Send to ${esc(c.name)}</button>
+      <span class="meta" data-act="status"></span>
+    </div>` : ''}
+    <p>${(c.topics || []).map(t => '<span class="tag">' + esc(t) + '</span>').join('')}</p>
+    <div class="detail-grid">
+      <div>${h2('Previous emails')}${chatHtml}</div>
+      <div>${h2('Crucial emails')}${crucialHtml}</div>
+    </div>`;
+  if (!c.draft) return;
+  const copyBtn = box.querySelector('[data-act="copy"]'), sendBtn = box.querySelector('[data-act="send"]'), st = box.querySelector('[data-act="status"]');
+  copyBtn.onclick = async () => {
+    await navigator.clipboard.writeText((c.draft.subject ? 'Subject: ' + c.draft.subject + '\n\n' : '') + c.draft.body);
+    copyBtn.textContent = 'Copied';
+  };
+  sendBtn.onclick = async () => {
+    if (!confirm('Send this draft from your Gmail account to ' + c.name + ' (' + (c.email || '') + ')?\n\nSubject: ' + c.draft.subject)) return;
+    sendBtn.disabled = true; sendBtn.textContent = 'Sending…';
+    try {
+      const r = await fetch('/api/network/' + c.id + '/send-draft', { method: 'POST' });
+      const res = await r.json();
+      if (!r.ok) throw new Error(res.error || 'Send failed');
+      st.className = 'status ok'; st.textContent = 'Sent ✓'; sendBtn.style.display = 'none';
+      if (onSent) await onSent();
+    } catch (e) { st.className = 'status err'; st.textContent = e.message; sendBtn.disabled = false; sendBtn.textContent = 'Send to ' + c.name; }
+  };
 }
 
 async function scanMore() {
