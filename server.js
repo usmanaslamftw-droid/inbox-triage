@@ -870,6 +870,42 @@ app.get('/api/inbox/:msgId', (req, res) => {
   res.json({ email, contact, chats, crucial });
 });
 
+// Email the current morning summary to the connected account (its own Gmail inbox),
+// so the user can read the report in Gmail even without Slack.
+app.post('/api/summary/send', async (_req, res) => {
+  const row = getRow();
+  const body = (row.last_summary || '').trim();
+  if (!body) return res.status(400).json({ error: 'No summary yet. Run the inbox first.' });
+  const toEmail = (row.gmail_email || '').trim();
+  if (!toEmail) return res.status(400).json({ error: 'Connect Gmail first — there is no account to send to.' });
+  try {
+    const access = await gmailToken();
+    const subject = 'Morning inbox summary — ' + localNow(row.timezone).date;
+    const mime = [
+      'From: ' + toEmail,
+      'To: ' + toEmail,
+      'Subject: ' + subject,
+      'MIME-Version: 1.0',
+      'Content-Type: text/plain; charset="UTF-8"',
+      'Content-Transfer-Encoding: 8bit',
+      '',
+      body,
+    ].join('\r\n');
+    const r = await fetch(GMAIL_API + '/gmail/v1/users/me/messages/send', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + access, 'content-type': 'application/json' },
+      body: JSON.stringify({ raw: Buffer.from(mime).toString('base64url') }),
+    });
+    if (r.status === 401) { save({ access_token: '', access_expires_at: 0 }); throw new Error('Gmail access expired — reconnect'); }
+    if (r.status === 403) throw new Error('Sending needs Gmail permission. Reconnect Gmail in Settings — the app now asks for send access.');
+    if (!r.ok) throw new Error('Gmail send failed: ' + r.status);
+    const sent = await r.json().catch(() => ({}));
+    return res.json({ ok: true, to: toEmail, gmailId: sent.id || '' });
+  } catch (e) {
+    return res.status(500).json({ error: e.message });
+  }
+});
+
 app.post('/api/network/:id/send-draft', async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(400).json({ error: 'Bad contact id' });

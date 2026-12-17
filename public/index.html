@@ -134,8 +134,10 @@
       <p class="desc">Gemini triages your latest 50 emails into a report, posted to Slack automatically if you have a webhook configured.</p>
       <div class="bar">
         <button class="primary" id="run-btn" type="button">Run now (fetch + post)</button>
+        <button class="ghost" id="send-summary-btn" type="button">Send summary to Gmail</button>
         <span class="status hidden" id="run-status"></span>
       </div>
+      <p class="status hidden" id="summary-send-status"></p>
       <pre class="sum" id="summary">No report yet. Run now, or wait for the daily schedule.</pre>
     </div>
     <div class="panel">
@@ -295,6 +297,22 @@ async function runNow() {
   } catch (e) { st.className = 'status err'; st.textContent = 'Run failed: ' + e.message; }
   finally { btn.disabled = false; btn.textContent = 'Run now (fetch + post)'; }
 }
+
+$('send-summary-btn').onclick = async () => {
+  const btn = $('send-summary-btn'), st = $('summary-send-status');
+  st.className = 'status'; st.textContent = 'Sending the morning summary to your Gmail…';
+  btn.disabled = true; btn.textContent = 'Sending…';
+  try {
+    const r = await fetch('/api/summary/send', { method: 'POST' });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Send failed');
+    st.className = 'status ok'; st.textContent = 'Sent to ' + d.to + ' ✓';
+  } catch (e) {
+    st.className = 'status err'; st.textContent = e.message;
+  } finally {
+    btn.disabled = false; btn.textContent = 'Send summary to Gmail';
+  }
+};
 
 async function loadNetwork() {
   const q = $('search').value.trim();
