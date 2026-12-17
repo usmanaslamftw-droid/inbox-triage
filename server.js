@@ -521,6 +521,55 @@ async function applyTagLabels(rows, access) {
   } catch (e) { console.log('[labels]', e.message); }
 }
 
+// List message ids still in the primary inbox, following page tokens (bounded).
+async function listInboxIds(access, max = 500) {
+  const ids = [];
+  let pageToken = '';
+  for (let i = 0; i < 8 && ids.length < max; i++) {
+    const q = new URLSearchParams({ maxResults: '500', q: 'in:inbox' });
+    if (pageToken) q.set('pageToken', pageToken);
+    const r = await fetch(GMAIL_API + '/gmail/v1/users/me/messages?' + q, { headers: { Authorization: 'Bearer ' + access } });
+    if (!r.ok) { console.log('[sweep] list failed', r.status); break; }
+    const l = await r.json().catch(() => ({}));
+    for (const m of l.messages || []) { ids.push(m.id); if (ids.length >= max) break; }
+    if (!l.nextPageToken || ids.length >= max) break;
+    pageToken = l.nextPageToken;
+  }
+  return ids;
+}
+
+// The guarantee pass: every email still sitting in the primary inbox is labeled and
+// archived, using the cached Gemini tag when we have one and the deterministic rule
+// tag otherwise. Gemini-missed messages and mail beyond the drain cap no longer stay behind.
+async function sweepInbox() {
+  const access = await gmailToken();
+  const ids = await listInboxIds(access);
+  const rows = [];
+  const now = new Date().toISOString();
+  for (const mid of ids) {
+    const cached = db.prepare('SELECT tag, from_raw, subject FROM triaged WHERE gmail_msg_id = ?').get(mid);
+    let tag = cached ? normalizeTag(cached.tag) : '';
+    let from = cached ? cached.from_raw : '';
+    let subject = cached ? cached.subject : '';
+    if (!cached) {
+      // Never seen by Gemini: pull headers and tag by rules, and record a minimal row
+      // so it appears in the Inbox tab under its rule tag.
+      try {
+        const r = await fetch(GMAIL_API + '/gmail/v1/users/me/messages/' + mid + '?format=full', { headers: { Authorization: 'Bearer ' + access } });
+        if (r.ok) {
+          const msg = messageFromFull(await r.json().catch(() => ({})));
+          from = msg.from || ''; subject = msg.subject || '';
+        }
+      } catch {}
+      tag = normalizeTag(tagFor({ from, subject }));
+      db.prepare(`INSERT OR IGNORE INTO triaged (gmail_msg_id, date, from_raw, subject, category, urgent, due, area, tag, next_step, one_line, topics, automated, person_name, triaged_at, direction, body) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .run(mid, '', from, subject.slice(0, 300), '', 0, '', '', tag, '', '', '[]', 1, '', now, 'in', '');
+    }
+    rows.push({ id: mid, direction: 'in', tag });
+  }
+  return rows;
+}
+
 // Cheap count of messages still in the primary inbox (for run status feedback).
 async function countInbox() {
   try {
@@ -558,9 +607,6 @@ async function runJob(manual = false) {
     const seen = new Set();
     const uniqRows = allRows.filter(r => { if (seen.has(r.id)) return false; seen.add(r.id); return true; });
     const emails = uniqRows.filter(e => e.direction !== 'out');
-    const inboxRows = uniqRows.filter(e => e.direction === 'in');
-    try { const acc = await gmailToken(); await applyTagLabels(inboxRows, acc); } catch {}
-    status.inboxRemaining = await countInbox();
     let insights = [];
     try { insights = JSON.parse(kvGet('insights') || '{}').items || []; } catch {}
     const summary = buildMorningSummary(emails, insights);
@@ -596,6 +642,16 @@ async function runJob(manual = false) {
     if (/gemini/i.test(err.message)) setAiStatus({ error: err.message });
     status.ok = false; status.error = err.message;
   }
+  // Guarantee pass: label + archive EVERY email still in the primary inbox, using the
+  // cached Gemini tag when available and the deterministic rule tag otherwise. This runs
+  // even when Gemini fails, so the inbox is never left with stragglers behind.
+  try {
+    const acc = await gmailToken();
+    const swept = await sweepInbox();
+    await applyTagLabels(swept, acc);
+    status.swept = swept.length;
+  } catch (e) { console.log('[sweep]', e.message); }
+  try { status.inboxRemaining = await countInbox(); } catch {}
   return status;
 }
 
@@ -820,7 +876,7 @@ app.get('/api/network', (req, res) => {
 // Inbox tab: tag counts at the top + one "inbox" section per tag. Uses the triaged
 // cache from the latest run; untriaged emails get a deterministic rule-based tag.
 app.get('/api/inbox', (_req, res) => {
-  const getT = db.prepare('SELECT * FROM triaged ORDER BY triaged_at DESC, date DESC LIMIT 120');
+  const getT = db.prepare('SELECT * FROM triaged ORDER BY triaged_at DESC, date DESC LIMIT 500');
   const rows = getT.all().filter(r => r.direction !== 'out');
   const nameOf = db.prepare('SELECT p.name FROM person_messages pm JOIN people p ON p.id = pm.person_id WHERE pm.gmail_msg_id = ?');
   const emails = rows.map(r => {
