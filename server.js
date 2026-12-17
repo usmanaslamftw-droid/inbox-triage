@@ -9,7 +9,7 @@ import { buildMorningSummary } from './lib/summary.js';
 import { stripQuoted, parseSender, personKey } from './lib/text.js';
 import { triageEmails, assessPeople, testKey, MODEL as AI_MODEL, MAX_EMAILS, REL_CATEGORIES, TAGS } from './lib/ai.js';
 import { tagFor, normalizeTag, TAG_ORDER } from './lib/rules.js';
-import { DRYRUN_EMAILS } from './lib/dryrun-data.js';
+import { generateDryRunEmails } from './lib/dryrun-data.js';
 import { AREA_LABEL, AREA_ORDER } from './lib/summary.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1016,18 +1016,19 @@ app.post('/api/network/scan', async (_req, res) => {
 });
 
 // ---- Dry run ----
-// Sends the 30 test emails from the connected Gmail account back to itself, so the
+// Sends the 25 test emails (20 core relationships + 5 new) back to itself, so the
 // AI triage and Network get realistic data. Background job with progress polling.
 let dryState = null;
 function startDryRun() {
   if (dryState && dryState.running) return false;
-  dryState = { running: true, sent: 0, total: DRYRUN_EMAILS.length, startedAt: new Date().toISOString(), doneAt: '', error: '' };
+  const emails = generateDryRunEmails(); // 20 same core relationships + 5 new ones, regenerated content
+  dryState = { running: true, sent: 0, total: emails.length, startedAt: new Date().toISOString(), doneAt: '', error: '' };
   (async () => {
     try {
       const access = await gmailToken();
       const own = getRow().gmail_email;
       if (!own) throw new Error('Gmail not connected');
-      for (const e of DRYRUN_EMAILS) {
+      for (const e of emails) {
         const mime = [
           'From: ' + own,
           'To: ' + own,
@@ -1065,9 +1066,9 @@ function startDryRun() {
 app.post('/api/dryrun', (_req, res) => {
   if (dryState && dryState.running) return res.status(409).json({ error: 'A dry run is already sending emails.' });
   if (!startDryRun()) return res.status(409).json({ error: 'Could not start the dry run.' });
-  res.json({ started: true, total: DRYRUN_EMAILS.length });
+  res.json({ started: true, total: generateDryRunEmails().length });
 });
-app.get('/api/dryrun/status', (_req, res) => res.json(dryState || { running: false, sent: 0, total: DRYRUN_EMAILS.length, startedAt: '', doneAt: '', error: '' }));
+app.get('/api/dryrun/status', (_req, res) => res.json(dryState || { running: false, sent: 0, total: generateDryRunEmails().length, startedAt: '', doneAt: '', error: '' }));
 
 setInterval(() => { maybeRunScheduled().catch(e => console.error('[scheduler]', e.message)); }, 60_000);
 maybeRunScheduled().catch(e => console.error('[scheduler boot]', e.message));

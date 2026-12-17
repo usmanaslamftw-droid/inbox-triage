@@ -1,5 +1,6 @@
 const $ = id => document.getElementById(id);
 
+let settings = null;
 let preconfigured = false;
 const ZONES = ['Asia/Karachi', 'Asia/Dubai', 'Asia/Riyadh', 'Asia/Kolkata', 'Europe/London', 'Europe/Berlin', 'America/New_York', 'America/Los_Angeles', 'Australia/Sydney', 'UTC'];
 
@@ -21,6 +22,7 @@ function loadZones(current) {
 async function refresh() {
   try {
     const s = await (await fetch('/api/settings')).json();
+    settings = s; // dry-run handler reads settings.gmailEmail from here
     if (!s.gmailClientId) $('client-id').value = '';
     else if (!$('client-id').value) $('client-id').value = s.gmailClientId;
     $('connect-btn').style.display = s.gmailConnected ? 'none' : '';
@@ -156,16 +158,16 @@ async function doRunNow() {
 }
 $('run-now-btn').onclick = () => doRunNow();
 
-// Dry run: send the 30 test emails to self, then optionally run the inbox.
+// Dry run: send the 25 test emails to self, then optionally run the inbox.
 $('dryrun-btn').onclick = async () => {
-  if (!confirm('Send 30 test emails from your Gmail account back to yourself? They land in your inbox and get triaged like real mail. Nothing is sent to anyone else.')) return;
+  if (!confirm('Send 25 test emails from your Gmail account back to yourself? 20 are from the same core relationships (fresh content) plus 5 new ones. They land in your inbox and get triaged like real mail. Nothing is sent to anyone else.')) return;
   const btn = $('dryrun-btn');
   btn.disabled = true; btn.textContent = 'Sending…';
   try {
     const r = await fetch('/api/dryrun', { method: 'POST' });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || 'Could not start');
-    $('dryrun-pill').textContent = 'Sending… (about a minute for 30 emails)';
+    $('dryrun-pill').textContent = 'Sending… (about a minute for 25 emails)';
     $('dryrun-meta').textContent = 'Sending test emails to ' + (settings.gmailEmail || 'your account') + ' — you can keep the page open; we will tell you when it is done.';
     let st = null;
     for (let i = 0; i < 180; i++) {
@@ -179,7 +181,7 @@ $('dryrun-btn').onclick = async () => {
     $('dryrun-pill').textContent = 'Done ✓ — ' + st.sent + ' test emails sent to ' + (settings.gmailEmail || 'your account');
     $('dryrun-run-btn').style.display = '';
     btn.textContent = 'Send again';
-  } catch (e) { $('dryrun-pill').textContent = 'Failed: ' + e.message; btn.textContent = 'Send 30 test emails'; }
+  } catch (e) { $('dryrun-pill').textContent = 'Failed: ' + e.message; btn.textContent = 'Send 25 test emails'; }
   finally { btn.disabled = false; }
 };
 $('dryrun-run-btn').onclick = async () => { $('dryrun-run-btn').style.display = 'none'; await doRunNow(); };
