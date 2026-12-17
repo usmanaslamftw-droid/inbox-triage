@@ -307,7 +307,7 @@ function fileMessage(m, t, date, runAt, direction) {
       updated_at = excluded.updated_at`).run(k, name, t.person.title, t.person.org, runAt);
   const pid = db.prepare('SELECT id FROM people WHERE key = ?').get(k).id;
   if (counterparty.email) db.prepare(`UPDATE people SET emails = json_insert(emails, '$[#]', ?) WHERE id = ? AND NOT EXISTS (SELECT 1 FROM json_each(people.emails) WHERE value = ?)`).run(counterparty.email, pid, counterparty.email);
-  const needs = direction === 'in' && (t.category === 'action' || t.category === 'reply');
+  const needs = direction === 'in' && t.category === 'action'; // crucial = critical inbound action items, not replies
   db.prepare(`INSERT OR IGNORE INTO person_messages (person_id, gmail_msg_id, from_email, signed_name, date, subject, snippet, excerpt, one_line, topics, category, next_step, crucial, urgent, direction, ingested_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
     .run(pid, m.id, sender.email, t.person.name, date, m.subject.slice(0, 300), m.snippet, stripQuoted(m.body).replace(/\s+/g, ' ').slice(0, 600),
       t.oneLine, JSON.stringify(t.topics), t.category, t.nextStep, needs ? 1 : 0, t.urgent ? 1 : 0, direction, runAt);
@@ -902,7 +902,7 @@ app.get('/api/network/:id', (req, res) => {
   const person = db.prepare('SELECT * FROM people WHERE id = ?').get(id);
   if (!person) return res.status(404).json({ error: 'Contact not found' });
   const chats = db.prepare('SELECT date, subject, snippet, excerpt, one_line, from_email, signed_name, direction FROM person_messages WHERE person_id = ? ORDER BY date DESC LIMIT 8').all(id);
-  const crucial = db.prepare('SELECT date, subject, snippet, excerpt, one_line, category, next_step FROM person_messages WHERE person_id = ? AND crucial = 1 ORDER BY date DESC LIMIT 10').all(id);
+  const crucial = db.prepare("SELECT date, subject, snippet, excerpt, one_line, category, next_step FROM person_messages WHERE person_id = ? AND crucial = 1 AND direction = 'in' ORDER BY date DESC LIMIT 10").all(id);
   res.json({ contact: personOut(person), chats, crucial });
 });
 
@@ -920,7 +920,7 @@ app.get('/api/inbox/:msgId', (req, res) => {
     if (person) {
       contact = personOut(person);
       chats = db.prepare('SELECT date, subject, snippet, excerpt, one_line, from_email, signed_name, direction FROM person_messages WHERE person_id = ? ORDER BY date DESC LIMIT 8').all(pid);
-      crucial = db.prepare('SELECT date, subject, snippet, excerpt, one_line, category, next_step FROM person_messages WHERE person_id = ? AND crucial = 1 ORDER BY date DESC LIMIT 10').all(pid);
+      crucial = db.prepare("SELECT date, subject, snippet, excerpt, one_line, category, next_step FROM person_messages WHERE person_id = ? AND crucial = 1 AND direction = 'in' ORDER BY date DESC LIMIT 10").all(pid);
     }
   }
   res.json({ email, contact, chats, crucial });
