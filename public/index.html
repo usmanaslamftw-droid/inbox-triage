@@ -91,6 +91,14 @@
   .mail:hover { border-color: var(--accent); }
   .mail.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
   .mail .s { font-weight: 600; font-size: 13.5px; }
+  .cat-group { margin-bottom: 18px; }
+  .cat-head { display: flex; align-items: center; gap: 8px; padding: 8px 2px; cursor: pointer; border-bottom: 1px solid var(--line); }
+  .cat-head .chev { transition: transform .15s; font-size: 12px; color: var(--ink-soft); }
+  .cat-group.open .chev { transform: rotate(90deg); }
+  .cat-head .lbl { font-weight: 700; font-size: 13.5px; letter-spacing: .03em; text-transform: uppercase; color: var(--ink); }
+  .cat-head .cnt { background: var(--accent-soft); color: var(--accent); border-radius: 99px; font-size: 11.5px; font-weight: 700; padding: 1px 8px; }
+  .cat-body { display: none; }
+  .cat-group.open .cat-body { display: block; }
   .mail .d { font-size: 12px; color: var(--ink-soft); }
   .mailbody { white-space: pre-wrap; font: 13.5px/1.5 "IBM Plex Sans", sans-serif; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin: 6px 0 12px; max-height: 360px; overflow: auto; }
   .chat .body { white-space: pre-wrap; font-size: 12.5px; color: var(--ink); margin-top: 4px; }
@@ -196,6 +204,7 @@ function fmtDate(iso) {
 
 let inboxFilter = '';
 let inboxData = null;
+let networkOpen = '';
 let openMail = '';
 async function loadInbox() {
   try {
@@ -323,24 +332,47 @@ async function loadNetwork() {
     list.innerHTML = '<div class="empty"><strong>No contacts yet.</strong>Run the inbox once — relationships are built from your real emails.</div>';
     return;
   }
-  let html = '', lastCat = null;
-  for (const c of d.contacts) {
-    const cat = c.category || 'other';
-    if (cat !== lastCat) { html += '<div class="group-h">' + esc((d.categories && d.categories[cat]) || cat) + '</div>'; lastCat = cat; }
-    html += `
-    <div class="contact" data-id="${c.id}">
-      <div class="avatar">${esc(initials(c.name))}</div>
-      <div>
-        <div class="who">${esc(c.name)} <span class="stars">${stars(c.importance)}</span></div>
-        <div class="meta2">${esc(roleLine(c))}${c.crucialCount ? ' · ' + c.crucialCount + ' open' : ''}</div>
-        ${c.summary ? '<div class="blurb">' + esc(c.summary) + '</div>' : ''}
-        ${meter(c)}
-      </div>
-      <div class="when">${fmtDate(c.lastContact)}<br>${c.emailCount} emails</div>
-    </div>`;
+  const catOrder = ['Priority', 'Lead', 'Internal', 'Recruitment', 'PR', 'Networking', 'Invoice', 'Personal', 'Spam', 'Other'];
+  const cats = catOrder.filter(cat => d.contacts.some(c => (c.category || 'other') === cat));
+  let html = '';
+  if (cats.length) {
+    html += '<div class="chips">';
+    cats.forEach(cat => {
+      const n = d.contacts.filter(c => (c.category || 'other') === cat).length;
+      html += '<button class="chip' + (networkOpen === cat ? ' on' : '') + '" data-cat="' + esc(cat) + '">' + esc((d.categories && d.categories[cat]) || cat) + ' <span class="n">' + n + '</span></button>';
+    });
+    html += '</div>';
   }
+  // Category groups; open one at a time so the page stays uncluttered.
+  const opened = networkOpen || (cats[0] || '');
+  cats.forEach(cat => {
+    const members = d.contacts.filter(c => (c.category || 'other') === cat);
+    if (!members.length) return;
+    html += `
+    <div class="cat-group${cat === opened ? ' open' : ''}">
+      <div class="cat-head" data-cat="${esc(cat)}"><span class="chev">▶</span><span class="lbl">${esc((d.categories && d.categories[cat]) || cat)}</span><span class="cnt">${members.length}</span></div>
+      <div class="cat-body">
+        ${members.map(c => `
+        <div class="contact" data-id="${c.id}">
+          <div class="avatar">${esc(initials(c.name))}</div>
+          <div>
+            <div class="who">${esc(c.name)} <span class="stars">${stars(c.importance)}</span></div>
+            <div class="meta2">${esc(roleLine(c))}${c.crucialCount ? ' · ' + c.crucialCount + ' open' : ''}</div>
+            ${c.summary ? '<div class="blurb">' + esc(c.summary) + '</div>' : ''}
+            ${meter(c)}
+          </div>
+          <div class="when">${fmtDate(c.lastContact)}<br>${c.emailCount} emails</div>
+        </div>`).join('')}
+      </div>
+    </div>`;
+  });
   list.innerHTML = html;
   list.querySelectorAll('.contact').forEach(el => el.addEventListener('click', () => openContact(Number(el.dataset.id))));
+  list.querySelectorAll('.cat-head').forEach(el => el.addEventListener('click', () => {
+    const cat = el.dataset.cat;
+    networkOpen = networkOpen === cat ? '' : cat;
+    loadNetwork();
+  }));
 }
 function roleLine(c) {
   const role = [c.title, c.org].filter(Boolean).join(', ');
